@@ -1,7 +1,10 @@
 {{define "thread"}}
 <div class="trail">
   <a class="back" href="/">← 投稿一覧</a>
-  <a href="#write">{{template "bubble"}} 書き込む</a>
+  <div class="jump">
+    <a href="/search?thread={{.Post.ID}}">スレ内検索</a>
+    <a href="#write">{{template "bubble"}} 書き込む</a>
+  </div>
 </div>
 <article class="paper original" id="r1">
   <header>

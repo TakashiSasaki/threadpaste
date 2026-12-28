@@ -1,0 +1,79 @@
+{{define "glass"}}<svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="8.2" cy="8.2" r="5.9"/><path d="m13 13 4.6 4.6"/></svg>{{end}}
+
+{{define "searchForm"}}
+<form class="search" role="search" method="post" action="/search" autocomplete="off">
+  {{if .Thread}}<input type="hidden" name="thread" value="{{.Thread}}">{{end}}
+  <div class="searchbox">
+    {{template "glass"}}
+    <input type="search" name="q" value="{{.Query}}" placeholder="キーワードを入力" aria-label="検索語" aria-describedby="search-tip" maxlength="128" required spellcheck="false" enterkeyhint="search">
+    <select name="scope" aria-label="検索対象">
+      <option value="all">すべて</option>
+      <option value="title" {{if eq .Scope "title"}}selected{{end}}>タイトル</option>
+      <option value="body" {{if eq .Scope "body"}}selected{{end}}>投稿本文</option>
+      <option value="comments" {{if eq .Scope "comments"}}selected{{end}}>コメント</option>
+    </select>
+  </div>
+  <button type="submit" class="action">検索</button>
+</form>
+<p id="search-tip">タイトル・本文・コメントを検索できます。<wbr>空白で区切るとすべての語を含むものを探します。</p>
+{{end}}
+
+{{define "queryFields"}}
+<input type="hidden" name="q" value="{{.Query}}">
+<input type="hidden" name="scope" value="{{.Scope}}">
+{{end}}
+
+{{define "marked"}}{{range .}}{{if .Match}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}{{end}}
+
+{{define "search"}}
+<div class="heading">
+  <h1>{{if .Search.Thread}}スレッド内検索{{else}}検索{{end}}</h1>
+  <a class="back" href="/">投稿一覧へ</a>
+</div>
+{{if .Search.Thread}}
+  <div class="search-context">
+    <a href="/p/{{.Search.Thread}}">{{.Search.ThreadTitle}}</a>
+    {{if .Search.Terms}}
+    <form method="post" action="/search">{{template "queryFields" .Search}}<button type="submit" class="as-link">掲示板全体で検索</button></form>
+    {{else}}<a href="/search">掲示板全体で検索</a>{{end}}
+  </div>
+{{end}}
+{{template "searchForm" .Search}}
+{{if .Error}}
+  <p class="error" role="alert">{{.Error}}</p>
+{{else if .Search.Terms}}
+  {{if .Hits}}
+  <div class="heading result-heading"><h2>検索結果 <span class="total">{{.Count}}件</span></h2><small>新着順</small></div>
+  <ol class="list paper results">
+    {{range .Hits}}
+    <li class="row">
+      <a class="rowlink" href="{{link .ID .Number}}">
+        <span class="meta">
+          {{if eq .Number 1}}<span class="kind">投稿</span>{{else}}<span class="kind answer">コメント {{.Number}} 番</span>{{end}}
+          <time datetime="{{datetime .Created}}">{{short .Created}}</time>
+        </span>
+        <span class="rowtitle">{{template "marked" .Title}}</span>
+        <span class="excerpt">{{template "marked" .Snippet}}</span>
+      </a>
+    </li>
+    {{end}}
+  </ol>
+  {{if or .Prev .Next}}
+    <form method="post" action="/search">
+      {{template "queryFields" .Search}}
+      {{if .Search.Thread}}<input type="hidden" name="thread" value="{{.Search.Thread}}">{{end}}
+      <nav class="pages" aria-label="検索結果のページ移動">
+        {{if .Prev}}<button type="submit" class="as-link" name="page" value="{{.Prev}}">← 前へ</button>{{else}}<span></span>{{end}}
+        <span>{{.Page}} / {{.TotalPages}} ページ</span>
+        {{if .Next}}<button type="submit" class="as-link" name="page" value="{{.Next}}">次へ →</button>{{else}}<span></span>{{end}}
+      </nav>
+    </form>
+  {{end}}
+  {{else}}
+    <div class="paper empty">
+      <h2>一致する投稿やコメントはありません</h2>
+      <p>検索語を短くするか、検索対象を変えてみてください。</p>
+    </div>
+  {{end}}
+{{end}}
+{{end}}

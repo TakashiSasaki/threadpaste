@@ -100,6 +100,9 @@ func references(id int64, c comment) []fragment {
 }
 
 type view struct {
+	Search                    searchOptions
+	Hits                      []searchHit
+	Count                     int
 	Screen, Title, Error, Key string
 	Post                      post
 	Draft                     comment

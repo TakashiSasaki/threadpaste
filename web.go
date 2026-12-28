@@ -21,6 +21,8 @@ const (
 func (b *board) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", b.index)
+	mux.HandleFunc("GET /search", b.search)
+	mux.HandleFunc("POST /search", b.search)
 	mux.HandleFunc("GET /new", b.compose)
 	mux.HandleFunc("POST /new", b.compose)
 	mux.HandleFunc("GET /p/{id}", b.thread)

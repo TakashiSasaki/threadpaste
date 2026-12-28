@@ -18,11 +18,13 @@
     </a>
     <span class="tagline">匿名テキスト掲示板</span>
     <nav aria-label="メイン"><a class="home" href="/" {{if eq .Screen "index"}}aria-current="page"{{end}}>投稿一覧</a>
+    {{if or (eq .Screen "thread") (eq .Screen "new")}}<a class="nav-search" aria-label="掲示板全体を検索" href="/search">{{template "glass"}}</a>{{end}}
     {{if ne .Screen "new"}}<a class="action" href="/new"><span aria-hidden="true">＋</span> 新規投稿</a>{{end}}</nav>
   </div>
 </header>
 <main class="wrap" id="main">
 {{if eq .Screen "index"}}{{template "index" .}}
+{{else if eq .Screen "search"}}{{template "search" .}}
 {{else if eq .Screen "new"}}{{template "compose" .}}
 {{else if eq .Screen "thread"}}{{template "thread" .}}
 {{else}}<div class="empty"><h1>{{.Error}}</h1><a href="/">投稿一覧に戻る</a></div>
@@ -52,6 +54,7 @@
     <a href="/?sort=new" {{if .Newest}}aria-current="page"{{end}}>新着順</a>
   </nav>
 </div>
+{{template "searchForm" .Search}}
 {{if .Items}}
 <ul class="list paper">
   {{range .Items}}

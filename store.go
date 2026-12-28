@@ -76,25 +76,41 @@ func openBoard(filename string) (*board, error) {
 		db.Close()
 		return nil, fmt.Errorf("initialize board: %w", err)
 	}
+	if err = initSearch(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("initialize search index: %w", err)
+	}
 	return &board{db}, nil
 }
 
 // A fresh random submission ID belongs to one form, never to a visitor.
 // A retry of the same form returns the original permalink.
 func (b *board) create(ctx context.Context, key string, p post) (int64, error) {
+	tx, err := b.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
 	now := time.Now().UnixMicro()
 	var id int64
-	err := b.db.QueryRowContext(ctx, `INSERT INTO posts(submission,title,body,format,created,bumped)
+	err = tx.QueryRowContext(ctx, `INSERT INTO posts(submission,title,body,format,created,bumped)
 		VALUES(?,?,?,?,?,?) ON CONFLICT(submission) DO NOTHING RETURNING id`,
 		key, p.Title, p.Body, p.Format, now, now).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = b.db.QueryRowContext(ctx, `SELECT id FROM posts WHERE submission=? AND title=? AND body=? AND format=?`,
+		err = tx.QueryRowContext(ctx, `SELECT id FROM posts WHERE submission=? AND title=? AND body=? AND format=?`,
 			key, p.Title, p.Body, p.Format).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, errReused
 		}
+		return id, err
 	}
-	return id, err
+	if err != nil {
+		return 0, err
+	}
+	if err = indexEntry(ctx, tx, id, 1, p.Title, p.Body); err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
 }
 
 var errReused = errors.New("form already submitted with different content")
@@ -126,6 +142,9 @@ func (b *board) reply(ctx context.Context, id int64, key string, c comment) (int
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO comments(post_id,number,submission,name,body,created,sage)
 		VALUES(?,?,?,?,?,?,?)`, id, n, key, c.Name, c.Body, now, c.Sage); err != nil {
+		return 0, err
+	}
+	if err = indexEntry(ctx, tx, id, n, "", c.Body); err != nil {
 		return 0, err
 	}
 	return n, tx.Commit()
