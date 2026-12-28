@@ -1,0 +1,185 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+const (
+	threadsPerPage = 24
+	repliesPerPage = 50
+)
+
+// The opening post is always #1. A transaction allocates each new number
+// and writes its comment together, so failed writes cannot leave gaps.
+const schema = `
+CREATE TABLE IF NOT EXISTS posts (
+	id INTEGER PRIMARY KEY,
+	submission TEXT NOT NULL UNIQUE,
+	title TEXT NOT NULL,
+	body TEXT NOT NULL,
+	format TEXT NOT NULL CHECK (format IN ('text','code','markdown')),
+	created INTEGER NOT NULL,
+	bumped INTEGER NOT NULL,
+	replies INTEGER NOT NULL DEFAULT 0 CHECK (replies >= 0)
+) STRICT;
+CREATE INDEX IF NOT EXISTS active ON posts(bumped DESC, id DESC);
+CREATE TABLE IF NOT EXISTS comments (
+	post_id INTEGER NOT NULL REFERENCES posts(id),
+	number INTEGER NOT NULL CHECK (number >= 2),
+	submission TEXT NOT NULL UNIQUE,
+	name TEXT NOT NULL,
+	body TEXT NOT NULL,
+	created INTEGER NOT NULL,
+	sage INTEGER NOT NULL CHECK (sage IN (0,1)),
+	PRIMARY KEY (post_id,number)
+) STRICT, WITHOUT ROWID;`
+
+type board struct {
+	db *sql.DB
+}
+
+type post struct {
+	ID                  int64
+	Title, Body, Format string
+	Created, Bumped     int64
+	Replies             int
+}
+
+type comment struct {
+	Number     int
+	Name, Body string
+	Created    int64
+	Sage       bool
+}
+
+func openBoard(filename string) (*board, error) {
+	full, err := filepath.Abs(filename)
+	if err != nil {
+		return nil, err
+	}
+	u := url.URL{Scheme: "file", Path: full}
+	db, err := sql.Open("sqlite", u.String()+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_txlock=immediate")
+	if err != nil {
+		return nil, err
+	}
+	// The single connection also bounds the SQLite page cache for a small board.
+	db.SetMaxOpenConns(1)
+	if _, err = db.Exec(schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("initialize board: %w", err)
+	}
+	return &board{db}, nil
+}
+
+// A fresh random submission ID belongs to one form, never to a visitor.
+// A retry of the same form returns the original permalink.
+func (b *board) create(ctx context.Context, key string, p post) (int64, error) {
+	now := time.Now().UnixMicro()
+	var id int64
+	err := b.db.QueryRowContext(ctx, `INSERT INTO posts(submission,title,body,format,created,bumped)
+		VALUES(?,?,?,?,?,?) ON CONFLICT(submission) DO NOTHING RETURNING id`,
+		key, p.Title, p.Body, p.Format, now, now).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = b.db.QueryRowContext(ctx, `SELECT id FROM posts WHERE submission=? AND title=? AND body=? AND format=?`,
+			key, p.Title, p.Body, p.Format).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, errReused
+		}
+	}
+	return id, err
+}
+
+var errReused = errors.New("form already submitted with different content")
+
+func (b *board) reply(ctx context.Context, id int64, key string, c comment) (int, error) {
+	tx, err := b.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var n int
+	var same bool
+	err = tx.QueryRowContext(ctx, `SELECT number, post_id=? AND name=? AND body=? AND sage=?
+		FROM comments WHERE submission=?`, id, c.Name, c.Body, c.Sage, key).Scan(&n, &same)
+	if err == nil {
+		if !same {
+			return 0, errReused
+		}
+		return n, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	now := time.Now().UnixMicro()
+	err = tx.QueryRowContext(ctx, `UPDATE posts SET replies=replies+1,
+		bumped=CASE WHEN ? THEN bumped ELSE ? END WHERE id=? RETURNING replies+1`, c.Sage, now, id).Scan(&n)
+	if err != nil {
+		return 0, err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO comments(post_id,number,submission,name,body,created,sage)
+		VALUES(?,?,?,?,?,?,?)`, id, n, key, c.Name, c.Body, now, c.Sage); err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
+}
+
+func (b *board) list(ctx context.Context, newest bool, page int) ([]post, bool, error) {
+	order := "bumped DESC, id DESC"
+	if newest {
+		order = "id DESC"
+	}
+	rows, err := b.db.QueryContext(ctx, `SELECT id,title,format,created,bumped,replies
+		FROM posts ORDER BY `+order+` LIMIT ? OFFSET ?`, threadsPerPage+1, (page-1)*threadsPerPage)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	var posts []post
+	for rows.Next() {
+		var p post
+		if err = rows.Scan(&p.ID, &p.Title, &p.Format, &p.Created, &p.Bumped, &p.Replies); err != nil {
+			return nil, false, err
+		}
+		if len(posts) == threadsPerPage {
+			return posts, true, nil
+		}
+		posts = append(posts, p)
+	}
+	return posts, false, rows.Err()
+}
+
+func (b *board) get(ctx context.Context, id int64) (post, error) {
+	p := post{ID: id}
+	err := b.db.QueryRowContext(ctx, `SELECT title,body,format,created,bumped,replies FROM posts WHERE id=?`, id).
+		Scan(&p.Title, &p.Body, &p.Format, &p.Created, &p.Bumped, &p.Replies)
+	return p, err
+}
+
+func (b *board) comments(ctx context.Context, p post, page int) ([]comment, error) {
+	// Respect the count from the opening read even if new replies have arrived.
+	start := 2 + (page-1)*repliesPerPage
+	rows, err := b.db.QueryContext(ctx, `SELECT number,name,body,created,sage FROM comments
+		WHERE post_id=? AND number BETWEEN ? AND ? ORDER BY number`,
+		p.ID, start, min(start+repliesPerPage-1, p.Replies+1))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var replies []comment
+	for rows.Next() {
+		var c comment
+		if err = rows.Scan(&c.Number, &c.Name, &c.Body, &c.Created, &c.Sage); err != nil {
+			return nil, err
+		}
+		replies = append(replies, c)
+	}
+	return replies, rows.Err()
+}

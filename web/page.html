@@ -1,0 +1,108 @@
+{{define "page"}}<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} ｜ 貼り紙</title>
+<link rel="stylesheet" href="/board.css">
+</head>
+<body>
+<a class="skip" href="#main">本文へ</a>
+<header class="mast">
+  <div class="wrap bar">
+    <a class="brand" href="/" aria-label="貼り紙 トップ">
+      <svg aria-hidden="true" viewBox="0 0 40 40" width="38" height="38">
+        <path fill="currentColor" d="M3 8Q3 3 8 3h24q5 0 5 5v19q0 5-5 5H19l-9 6v-6H8q-5 0-5-5Z"/>
+        <path d="m11 12 5.8 5.7L11 23.4m11-11.4 5.8 5.7-5.8 5.7" fill="none" stroke="white" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>貼り紙
+    </a>
+    <span class="tagline">匿名テキスト掲示板</span>
+    <nav aria-label="メイン"><a class="home" href="/" {{if eq .Screen "index"}}aria-current="page"{{end}}>投稿一覧</a>
+    {{if ne .Screen "new"}}<a class="action" href="/new"><span aria-hidden="true">＋</span> 新規投稿</a>{{end}}</nav>
+  </div>
+</header>
+<main class="wrap" id="main">
+{{if eq .Screen "index"}}{{template "index" .}}
+{{else if eq .Screen "new"}}{{template "compose" .}}
+{{else if eq .Screen "thread"}}{{template "thread" .}}
+{{else}}<div class="empty"><h1>{{.Error}}</h1><a href="/">投稿一覧に戻る</a></div>
+{{end}}
+</main>
+<footer class="wrap"><span>貼り紙</span><span>時刻はすべて UTC</span></footer>
+</body>
+</html>{{end}}
+
+{{define "bubble"}}<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path stroke-linejoin="round" d="M3 4q0-1 1-1h12q1 0 1 1v9q0 1-1 1H9l-4 3v-3H4q-1 0-1-1z"/></svg>{{end}}
+
+{{define "pages"}}
+{{if or .Prev .Next}}
+<nav class="pages" aria-label="ページ移動">
+  {{if .Prev}}<a href="{{.Prev}}" rel="prev">← 前へ</a>{{else}}<span></span>{{end}}
+  <span>{{.Page}}{{if .TotalPages}} / {{.TotalPages}}{{end}} ページ</span>
+  {{if .Next}}<a href="{{.Next}}" rel="next">次へ →</a>{{else}}<span></span>{{end}}
+</nav>
+{{end}}
+{{end}}
+
+{{define "index"}}
+<div class="heading">
+  <h1>投稿一覧</h1>
+  <nav class="sort" aria-label="並び順">
+    <a href="/" {{if not .Newest}}aria-current="page"{{end}}>更新順</a>
+    <a href="/?sort=new" {{if .Newest}}aria-current="page"{{end}}>新着順</a>
+  </nav>
+</div>
+{{if .Items}}
+<ul class="list paper">
+  {{range .Items}}
+  <li class="row">
+    <a class="rowlink" href="/p/{{.ID}}">
+      <span class="rowtitle">{{.Title}}</span>
+      <span class="meta">
+        <span class="kind {{.Format}}">{{kind .Format}}</span>
+        {{if $.Newest}}<time datetime="{{datetime .Created}}">{{short .Created}}</time>
+        {{else}}<time datetime="{{datetime .Bumped}}">{{short .Bumped}}</time>{{end}}
+      </span>
+    </a>
+    <a class="count" href="{{if .Replies}}{{link .ID (inc .Replies)}}{{else}}/p/{{.ID}}#write{{end}}" aria-label="コメント{{.Replies}}件{{if .Replies}}、最後のコメントへ{{else}}、書き込む{{end}}">{{template "bubble"}} {{.Replies}}</a>
+  </li>
+  {{end}}
+</ul>
+{{template "pages" .}}
+{{else}}
+<section class="empty paper">
+  <p class="empty-icon" aria-hidden="true">&gt;&gt;1</p>
+  <h2>まだ投稿がありません</h2>
+  <p>文章やコードを貼り付けて、最初のスレッドを作りましょう。</p>
+  <a class="action" href="/new">最初の投稿を書く</a>
+</section>
+{{end}}
+{{end}}
+
+{{define "notice"}}<p class="notice">全件公開です。<wbr>投稿後の編集・削除はできません。</p>{{end}}
+
+{{define "compose"}}
+<a class="back" href="/">← 投稿一覧</a>
+<div class="heading"><h1>新規投稿</h1></div>
+<form class="paper form" action="/new" method="post" autocomplete="off">
+  <input name="key" type="hidden" value="{{.Key}}">
+  {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+  <div class="grid">
+    <label>タイトル <small>任意</small>
+      <input type="text" name="title" value="{{.Post.Title}}" maxlength="100" placeholder="省略すると本文の先頭行を使います">
+    </label>
+    <label>形式
+      <select name="format">
+        <option value="text" {{if eq .Post.Format "text"}}selected{{end}}>テキスト</option>
+        <option value="code" {{if eq .Post.Format "code"}}selected{{end}}>コード</option>
+        <option value="markdown" {{if eq .Post.Format "markdown"}}selected{{end}}>Markdown</option>
+      </select>
+    </label>
+  </div>
+  <label>本文 <small>32,768文字まで</small>
+    <textarea name="body" rows="12" maxlength="32768" spellcheck="false" required placeholder="ここに文章やコードを貼り付けてください">
+{{.Post.Body}}</textarea>
+  </label>
+  <div class="submit">{{template "notice"}}<button class="action" type="submit">投稿を公開する</button></div>
+</form>
+{{end}}

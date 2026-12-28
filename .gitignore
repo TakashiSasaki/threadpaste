@@ -1,0 +1,6 @@
+/threadpaste
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sock
