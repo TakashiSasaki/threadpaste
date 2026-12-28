@@ -1,0 +1,115 @@
+"""Exercise the reader consent flow against a disposable board, entirely locally."""
+
+import argparse
+from contextlib import contextmanager
+from pathlib import Path
+import signal
+import subprocess
+import tempfile
+
+from playwright.sync_api import expect, sync_playwright
+
+
+@contextmanager
+def board(binary):
+    with tempfile.TemporaryDirectory() as tmp:
+        args = [str(binary.resolve()), "-db", str(Path(tmp) / "test.db"), "-listen", "127.0.0.1:0"]
+        with subprocess.Popen(args, stderr=subprocess.PIPE, text=True) as proc:
+            try:
+                line = proc.stderr.readline().strip()
+                assert "listening on 127.0.0.1:" in line, line
+                yield "http://" + line.split()[-1]
+            finally:
+                if proc.poll() is None:
+                    proc.send_signal(signal.SIGINT)
+                    try:
+                        proc.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+
+
+def check(browser, base, js):
+    image = "https://pictures.example.org/f.png?v=1&n=2"
+    extra = "https://example.org/another.jpg"
+    requests = []
+    choices = []
+    context = browser.new_context(java_script_enabled=js, locale="ja-JP", viewport={"width": 390, "height": 840})
+    page = context.new_page()
+    page.set_default_timeout(5000)
+
+    def intercept(route):
+        req = route.request
+        if req.url.startswith(base + "/"):
+            if req.method == "POST" and "/p/" in req.url and "/comments" not in req.url:
+                choices.append(req.post_data)
+            route.continue_()
+            return
+        requests.append((req.url, req.all_headers()))
+        if req.url == image:
+            route.fulfill(content_type="image/png", body=sample, headers={"Cache-Control": "no-store"})
+        else:
+            route.abort()
+
+    context.route("**/*", intercept)
+    page.goto(base + "/new")
+    sample = page.locator("h1").screenshot()
+    title = "検索と画像" + ("有効" if js else "無効")
+    page.locator("[name=title]").fill(title)
+    page.locator("select").select_option("markdown")
+    page.locator("textarea").fill(f"前の文章\n\n![見出し]({image})\n\n続きの文章")
+    page.locator("[name=image_url]").fill(extra)
+    page.locator("button.action").click()
+    expect(page.locator("#r1 .picture")).to_have_count(2)
+    thread = page.url
+
+    page.goto(base + "/")
+    page.get_by_label("検索語").fill(title)
+    page.get_by_role("button", name="検索", exact=True).click()
+    expect(page.locator(".results mark").first).to_have_text(title)
+    assert page.url == base + "/search"
+    page.locator(".results .rowlink").first.click()
+    expect(page.locator("#r1 .picture")).to_have_count(2)
+    assert not requests
+    assert not page.locator("img, iframe").count()
+
+    draft = "送信していないコメント"
+    page.locator("textarea").fill(draft)
+    block = page.locator("#image-1-1")
+    block.get_by_role("button", name="画像を表示").click()
+    target = block.frame_locator("iframe") if js else block
+    img = target.locator("img")
+    expect(img).to_be_visible()
+    expect(img).to_have_attribute("src", image)
+    if js:
+        expect(block.locator(".field-hint")).to_be_empty()
+    else:
+        page.wait_for_load_state("load")
+    assert img.evaluate("n => n.complete && n.naturalWidth > 0")
+    assert choices == ["image=1-1"], choices
+    assert len(requests) == 1 and requests[0][0] == image, requests
+    assert not {"referer", "origin"}.intersection(requests[0][1])
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    shared = page.url
+    block.get_by_role("button" if js else "link", name="画像を隠す").click()
+    expect(block.get_by_role("button", name="画像を表示")).to_be_visible()
+    if js:
+        expect(page.locator("textarea")).to_have_value(draft)
+        assert shared == thread + "#r1"
+    for url in (shared, thread + "?view=inline&image=1-1"):
+        page.goto(url)
+        assert not page.locator("img, iframe").count()
+    assert len(requests) == 1 and not context.cookies()
+    context.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--browser", choices=("chromium", "firefox"), default="chromium")
+    args = parser.parse_args()
+    with board(args.binary) as origin, sync_playwright() as pw:
+        browser = getattr(pw, args.browser).launch()
+        for enabled in (False, True):
+            check(browser, origin, enabled)
+            print(f"{args.browser} JavaScript={enabled} OK")
+        browser.close()

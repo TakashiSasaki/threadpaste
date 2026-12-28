@@ -40,6 +40,12 @@ CREATE TABLE IF NOT EXISTS comments (
 	created INTEGER NOT NULL,
 	sage INTEGER NOT NULL CHECK (sage IN (0,1)),
 	PRIMARY KEY (post_id,number)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS image_links (
+	post_id INTEGER NOT NULL REFERENCES posts(id),
+	number INTEGER NOT NULL CHECK (number >= 1),
+	url TEXT NOT NULL,
+	PRIMARY KEY(post_id,number)
 ) STRICT, WITHOUT ROWID;`
 
 type board struct {
@@ -47,17 +53,17 @@ type board struct {
 }
 
 type post struct {
-	ID                  int64
-	Title, Body, Format string
-	Created, Bumped     int64
-	Replies             int
+	ID                         int64
+	Title, Body, Format, Image string
+	Created, Bumped            int64
+	Replies                    int
 }
 
 type comment struct {
-	Number     int
-	Name, Body string
-	Created    int64
-	Sage       bool
+	Number            int
+	Name, Body, Image string
+	Created           int64
+	Sage              bool
 }
 
 func openBoard(filename string) (*board, error) {
@@ -97,14 +103,18 @@ func (b *board) create(ctx context.Context, key string, p post) (int64, error) {
 		VALUES(?,?,?,?,?,?) ON CONFLICT(submission) DO NOTHING RETURNING id`,
 		key, p.Title, p.Body, p.Format, now, now).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = tx.QueryRowContext(ctx, `SELECT id FROM posts WHERE submission=? AND title=? AND body=? AND format=?`,
-			key, p.Title, p.Body, p.Format).Scan(&id)
+		err = tx.QueryRowContext(ctx, `SELECT id FROM posts WHERE submission=? AND title=? AND body=? AND format=?
+			AND coalesce((SELECT url FROM image_links WHERE post_id=posts.id AND number=1),'')=?`,
+			key, p.Title, p.Body, p.Format, p.Image).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, errReused
 		}
 		return id, err
 	}
 	if err != nil {
+		return 0, err
+	}
+	if err = addImage(ctx, tx, id, 1, p.Image); err != nil {
 		return 0, err
 	}
 	if err = indexEntry(ctx, tx, id, 1, p.Title, p.Body); err != nil {
@@ -124,7 +134,8 @@ func (b *board) reply(ctx context.Context, id int64, key string, c comment) (int
 	var n int
 	var same bool
 	err = tx.QueryRowContext(ctx, `SELECT number, post_id=? AND name=? AND body=? AND sage=?
-		FROM comments WHERE submission=?`, id, c.Name, c.Body, c.Sage, key).Scan(&n, &same)
+		AND coalesce((SELECT url FROM image_links i WHERE i.post_id=comments.post_id AND i.number=comments.number),'')=?
+		FROM comments WHERE submission=?`, id, c.Name, c.Body, c.Sage, c.Image, key).Scan(&n, &same)
 	if err == nil {
 		if !same {
 			return 0, errReused
@@ -142,6 +153,9 @@ func (b *board) reply(ctx context.Context, id int64, key string, c comment) (int
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO comments(post_id,number,submission,name,body,created,sage)
 		VALUES(?,?,?,?,?,?,?)`, id, n, key, c.Name, c.Body, now, c.Sage); err != nil {
+		return 0, err
+	}
+	if err = addImage(ctx, tx, id, n, c.Image); err != nil {
 		return 0, err
 	}
 	if err = indexEntry(ctx, tx, id, n, "", c.Body); err != nil {
@@ -177,16 +191,18 @@ func (b *board) list(ctx context.Context, newest bool, page int) ([]post, bool, 
 
 func (b *board) get(ctx context.Context, id int64) (post, error) {
 	p := post{ID: id}
-	err := b.db.QueryRowContext(ctx, `SELECT title,body,format,created,bumped,replies FROM posts WHERE id=?`, id).
-		Scan(&p.Title, &p.Body, &p.Format, &p.Created, &p.Bumped, &p.Replies)
+	err := b.db.QueryRowContext(ctx, `SELECT title,body,format,created,bumped,replies,coalesce(i.url,'')
+		FROM posts p LEFT JOIN image_links i ON i.post_id=p.id AND i.number=1 WHERE p.id=?`, id).
+		Scan(&p.Title, &p.Body, &p.Format, &p.Created, &p.Bumped, &p.Replies, &p.Image)
 	return p, err
 }
 
 func (b *board) comments(ctx context.Context, p post, page int) ([]comment, error) {
 	// Respect the count from the opening read even if new replies have arrived.
 	start := 2 + (page-1)*repliesPerPage
-	rows, err := b.db.QueryContext(ctx, `SELECT number,name,body,created,sage FROM comments
-		WHERE post_id=? AND number BETWEEN ? AND ? ORDER BY number`,
+	rows, err := b.db.QueryContext(ctx, `SELECT c.number,name,body,created,sage,coalesce(i.url,'')
+		FROM comments c LEFT JOIN image_links i USING(post_id,number)
+		WHERE c.post_id=? AND c.number BETWEEN ? AND ? ORDER BY c.number`,
 		p.ID, start, min(start+repliesPerPage-1, p.Replies+1))
 	if err != nil {
 		return nil, err
@@ -195,10 +211,18 @@ func (b *board) comments(ctx context.Context, p post, page int) ([]comment, erro
 	var replies []comment
 	for rows.Next() {
 		var c comment
-		if err = rows.Scan(&c.Number, &c.Name, &c.Body, &c.Created, &c.Sage); err != nil {
+		if err = rows.Scan(&c.Number, &c.Name, &c.Body, &c.Created, &c.Sage, &c.Image); err != nil {
 			return nil, err
 		}
 		replies = append(replies, c)
 	}
 	return replies, rows.Err()
+}
+
+func addImage(ctx context.Context, tx *sql.Tx, id int64, n int, raw string) error {
+	if raw == "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO image_links(post_id,number,url) VALUES(?,?,?)", id, n, raw)
+	return err
 }

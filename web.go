@@ -26,8 +26,14 @@ func (b *board) handler() http.Handler {
 	mux.HandleFunc("GET /new", b.compose)
 	mux.HandleFunc("POST /new", b.compose)
 	mux.HandleFunc("GET /p/{id}", b.thread)
+	mux.HandleFunc("POST /p/{id}", b.reveal)
 	mux.HandleFunc("GET /p/{id}/raw", b.raw)
 	mux.HandleFunc("POST /p/{id}/comments", b.write)
+	mux.HandleFunc("GET /image.js", func(w http.ResponseWriter, r *http.Request) {
+		js, _ := assets.ReadFile("web/image.js")
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write(js)
+	})
 	mux.HandleFunc("GET /board.css", func(w http.ResponseWriter, r *http.Request) {
 		css, _ := assets.ReadFile("web/board.css")
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
@@ -150,8 +156,10 @@ func (b *board) compose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := r.PostForm
-	p := post{Title: strings.TrimSpace(f.Get("title")), Body: cleanLines(f.Get("body")), Format: f.Get("format")}
+	p := post{Title: strings.TrimSpace(f.Get("title")), Body: cleanLines(f.Get("body")), Format: f.Get("format"), Image: strings.TrimSpace(f.Get("image_url"))}
 	switch {
+	case !validOptionalImage(p.Image):
+		v.Error = imageHint
 	case p.Format != "text" && p.Format != "code" && p.Format != "markdown":
 		p.Format = "text"
 		v.Error = "形式を選んでください。"
@@ -213,7 +221,11 @@ func (b *board) showThread(w http.ResponseWriter, r *http.Request, draft comment
 		return
 	}
 	v := view{Screen: "thread", Title: p.Title, Post: p, Page: page, TotalPages: last,
-		Error: message, Draft: draft, Key: rand.Text()}
+		Error: message, Draft: draft, Key: rand.Text(), Pictures: &pictureChoice{PostID: p.ID, Page: page}}
+	if r.Method == http.MethodPost && message == "" {
+		v.Pictures.Selected = r.PostForm.Get("image")
+		v.Pictures.Inline = q.Get("view") == "inline"
+	}
 	status := http.StatusOK
 	if message != "" {
 		status = 422
@@ -244,9 +256,11 @@ func (b *board) write(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := r.PostForm
-	c := comment{Name: strings.TrimSpace(f.Get("name")), Body: cleanLines(f.Get("body")), Sage: f.Get("sage") == "1"}
+	c := comment{Name: strings.TrimSpace(f.Get("name")), Body: cleanLines(f.Get("body")), Sage: f.Get("sage") == "1", Image: strings.TrimSpace(f.Get("image_url"))}
 	var message string
 	switch {
+	case !validOptionalImage(c.Image):
+		message = imageHint
 	case strings.ContainsAny(c.Name, "\r\n") || utf8.RuneCountInString(c.Name) > 32:
 		message = "名前は1行、32文字以内で入力してください。"
 	case strings.TrimSpace(c.Body) == "":

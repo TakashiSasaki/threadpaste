@@ -6,6 +6,7 @@
     <a href="#write">{{template "bubble"}} 書き込む</a>
   </div>
 </div>
+<form id="show-image" method="post"></form>
 <article class="paper original" id="r1">
   <header>
     <h1>{{.Post.Title}}</h1>
@@ -17,9 +18,10 @@
       <a class="respond" href="/p/{{.Post.ID}}?page={{.Page}}&amp;to=1#write" aria-label="1番に返信"><span aria-hidden="true">↩</span> 返信</a>
     </div>
   </header>
-  {{if eq .Post.Format "markdown"}}<div class="prose">{{md .Post.Body}}</div>
+  {{if eq .Post.Format "markdown"}}<div class="prose">{{.Pictures.Markdown .Post.Body}}</div>
   {{else if eq .Post.Format "code"}}<pre class="source" tabindex="0"><code>{{.Post.Body}}</code></pre>
-  {{else}}<div class="plain">{{.Post.Body}}</div>{{end}}
+  {{else}}<div class="plain">{{template "fragments" (.Pictures.Original .Post.Body)}}</div>{{end}}
+  {{with .Pictures.Attached 1 .Post.Image}}{{template "picture" .}}{{end}}
 </article>
 <section id="comments" aria-labelledby="comments-title">
   <div class="heading">
@@ -40,7 +42,8 @@
         <time datetime="{{datetime .Created}}">{{date .Created}}</time>
         <a class="respond" href="/p/{{$.Post.ID}}?page={{$.Page}}&amp;to={{.Number}}#write" aria-label="{{.Number}}番に返信"><span aria-hidden="true">↩</span> 返信</a>
       </header>
-      <div class="plain">{{range refs $.Post.ID .}}{{if .Link}}<a class="ref" href="{{.Link}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</div>
+      <div class="plain">{{template "fragments" ($.Pictures.Split .)}}</div>
+      {{with $.Pictures.Attached .Number .Image}}{{template "picture" .}}{{end}}
     </article>
     {{end}}
   </div>
@@ -63,8 +66,12 @@
     <label>コメント <small>2,048文字まで</small>
       <textarea name="body" maxlength="2048" rows="5" required placeholder="&gt;&gt;1 のように番号で返信できます">
 {{.Draft.Body}}</textarea>
+      <span class="field-hint">画像のURL（.jpg、.png など）を1行に1つ書くと、その位置に表示ボタンが付きます。</span>
     </label>
+    {{template "imageField" .Draft.Image}}
+    {{if or .Pictures.Nonce .Pictures.Selected}}<noscript><span class="field-hint">画像を表示・非表示にするとページが再読み込みされ、書きかけのコメントは消えます。</span></noscript>{{end}}
     <div class="submit">{{template "notice"}}<button class="action" type="submit">書き込む</button></div>
   </form>
 </section>
+{{with .Pictures.Nonce}}<script nonce="{{.}}" src="/image.js"></script>{{end}}
 {{end}}

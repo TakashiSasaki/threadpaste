@@ -21,16 +21,15 @@ import (
 //go:embed web/*
 var assets embed.FS
 
-// Keep labels but never fetch a user's image or turn a destination into
-// an actionable link. Goldmark's default renderer suppresses raw HTML.
-type localOnly struct{}
+// Keep Markdown links inert. The default renderer suppresses raw HTML.
+type localOnly struct{ pictures *pictureChoice }
 
-func (localOnly) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
+func (l localOnly) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 	labelOnly := func(_ util.BufWriter, _ []byte, _ ast.Node, _ bool) (ast.WalkStatus, error) {
 		return ast.WalkContinue, nil
 	}
 	reg.Register(ast.KindLink, labelOnly)
-	reg.Register(ast.KindImage, labelOnly)
+	reg.Register(ast.KindImage, l.pictures.markdownImage())
 	reg.Register(ast.KindAutoLink, func(w util.BufWriter, s []byte, n ast.Node, enter bool) (ast.WalkStatus, error) {
 		if enter {
 			_, err := w.Write(util.EscapeHTML(n.(*ast.AutoLink).Label(s)))
@@ -40,9 +39,8 @@ func (localOnly) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 	})
 }
 
-var md = goldmark.New(goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(localOnly{}, 100))))
-
-func markdown(body string) (template.HTML, error) {
+func (p *pictureChoice) Markdown(body string) (template.HTML, error) {
+	md := goldmark.New(goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(localOnly{p}, 100))))
 	var out bytes.Buffer
 	if err := md.Convert([]byte(body), &out); err != nil {
 		return "", err
@@ -65,7 +63,10 @@ func permalink(id int64, n int) string {
 }
 
 // Each text fragment remains subject to html/template escaping.
-type fragment struct{ Text, Link string }
+type fragment struct {
+	Text, Link string
+	Picture    *picture
+}
 
 // Japanese input methods can emit full-width digits and brackets. Keep
 // the typed text as the label, and use ASCII only to resolve the number.
@@ -90,7 +91,7 @@ func references(id int64, c comment) []fragment {
 		if at < pair[0] {
 			parts = append(parts, fragment{Text: c.Body[at:pair[0]]})
 		}
-		parts = append(parts, fragment{raw, permalink(id, n)})
+		parts = append(parts, fragment{Text: raw, Link: permalink(id, n)})
 		at = pair[1]
 	}
 	if at < len(c.Body) {
@@ -100,6 +101,7 @@ func references(id int64, c comment) []fragment {
 }
 
 type view struct {
+	Pictures                  *pictureChoice
 	Search                    searchOptions
 	Hits                      []searchHit
 	Count                     int
@@ -115,8 +117,6 @@ type view struct {
 
 var pages = template.Must(template.New("board").Funcs(template.FuncMap{
 	"link": permalink,
-	"refs": references,
-	"md":   markdown,
 	"kind": func(s string) string {
 		return map[string]string{"text": "テキスト", "code": "コード", "markdown": "Markdown"}[s]
 	},
@@ -135,6 +135,28 @@ func render(w http.ResponseWriter, status int, v view) {
 		log.Print("template rendering failed")
 		http.Error(w, "表示できませんでした。", 500)
 		return
+	}
+	h := w.Header()
+	if v.Pictures != nil && v.Pictures.Selected != "" {
+		if v.Pictures.Match == nil {
+			fail(w, 404, "指定された画像が見つかりません。")
+			return
+		}
+		policy := h.Get("Content-Security-Policy")
+		// The optional in-place viewer is a separate, script-free document.
+		// Only that document can request the chosen host. The main page
+		// keeps its default-deny image policy and any unsent comment.
+		if v.Pictures.Inline {
+			buf.Reset()
+			if err := pages.ExecuteTemplate(&buf, "imageView", v.Pictures.Match); err != nil {
+				fail(w, 500, "画像を表示できませんでした。")
+				return
+			}
+			policy = "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+		}
+		h.Set("Content-Security-Policy", policy+"; img-src "+v.Pictures.Origin)
+	} else if v.Pictures != nil && v.Pictures.Nonce != "" {
+		h.Set("Content-Security-Policy", h.Get("Content-Security-Policy")+"; frame-src 'self'; script-src 'nonce-"+v.Pictures.Nonce+"'")
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)

@@ -124,7 +124,10 @@ func TestRendering(t *testing.T) {
 	addPost(t, b, post{Title: "</title><script>", Body: body, Format: "markdown"})
 	got := do(t, h, "GET", "/p/1", nil, 200).Body.String()
 	mustContain(t, got, "<strong>太字</strong>", "&lt;img&gt;", "&lt;/title&gt;", "画像")
-	for _, bad := range []string{"<script", "<img", `href="http`, `src="http`, "ZgotmplZ"} {
+	if strings.Count(got, "<script") != 1 || !strings.Contains(got, `src="/image.js"></script>`) {
+		t.Fatal("only the built-in viewer script is allowed")
+	}
+	for _, bad := range []string{"alert(1)", "<img", `href="http`, `src="http`, "ZgotmplZ"} {
 		if strings.Contains(got, bad) {
 			t.Errorf("found unsafe markup: %q", bad)
 		}

@@ -105,7 +105,9 @@
   <label>本文 <small>32,768文字まで</small>
     <textarea name="body" rows="12" maxlength="32768" spellcheck="false" required placeholder="ここに文章やコードを貼り付けてください">
 {{.Post.Body}}</textarea>
+    <span class="field-hint">画像を本文中に入れるには、テキストでは画像URL（.jpg、.png など）だけの行を、Markdown では <code>![説明](画像URL)</code> を使います。</span>
   </label>
+  {{template "imageField" .Post.Image}}
   <div class="submit">{{template "notice"}}<button class="action" type="submit">投稿を公開する</button></div>
 </form>
 {{end}}
