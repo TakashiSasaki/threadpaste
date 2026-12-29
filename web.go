@@ -29,6 +29,7 @@ func (b *board) handler() http.Handler {
 	mux.HandleFunc("POST /p/{id}", b.reveal)
 	mux.HandleFunc("GET /p/{id}/raw", b.raw)
 	mux.HandleFunc("POST /p/{id}/comments", b.write)
+	b.tenant.brandRoutes(mux)
 	mux.HandleFunc("GET /thread.js", func(w http.ResponseWriter, r *http.Request) {
 		js, _ := assets.ReadFile("web/thread.js")
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
@@ -318,6 +319,10 @@ func (b *board) page(w http.ResponseWriter, r *http.Request, status int, v view)
 		return
 	}
 	v.Brand = b.tenant
+	v.PWA = b.tenant.installable(r.Host)
+	if v.PWA && v.Screen == "index" {
+		v.Nonce = rand.Text()
+	}
 	v.Settings = cfg
 	v.Closed = cfg.Paused || v.Post.Locked
 	render(w, status, v)

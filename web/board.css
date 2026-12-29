@@ -35,6 +35,7 @@ a:hover{text-decoration:underline;color:var(--deep)}
 .wordmark span{display:block;font-size:11px;letter-spacing:.18em;margin-top:2px;color:var(--accent)}
 .brand:hover,.action:hover,.count:hover,.rowlink:hover,.sort a:hover{text-decoration:none}
 .badge{background:var(--deep);color:#e3ffac;display:grid;place-items:center;font:700 22px var(--mono);border-radius:10px;width:45px;height:45px;flex:none;letter-spacing:-.04em}
+img.badge{display:block;object-fit:contain;border-radius:0;background:none}
 .tagline{min-width:0;overflow-wrap:anywhere;font-size:13px;color:var(--muted);border-left:1px solid var(--line);padding-left:20px;letter-spacing:0}
 .bar nav{flex:none;margin-left:auto;gap:26px}
 .home,.back,.trail,.raw,.respond,.jump,.pages{font-size:14px;font-weight:600}
@@ -145,7 +146,7 @@ footer{border-top:1px solid var(--line);padding:22px 0 30px;font-size:13px;color
   .brand{font-size:20px;gap:5px}
   .badge{width:36px;height:36px;font-size:18px}
   .wordmark span{font-size:10px;letter-spacing:.06em}
-  .tagline,.home[aria-current]{display:none}
+  .home[aria-current]{display:none}
   .bar nav{gap:12px}
   .home,.action{font-size:14px}
   .action{padding:9px 11px;gap:1px}
@@ -172,7 +173,6 @@ footer{border-top:1px solid var(--line);padding:22px 0 30px;font-size:13px;color
   .submit .action{width:100%}
 }
 @media(max-width:375px){
-  .bar .action span{display:none}
   .brand{font-size:18px}
   .bar nav{gap:9px}
   .bar .action,.home{font-size:13px}
@@ -255,9 +255,33 @@ mark{color:inherit;background:#ffe7a1;border-radius:2px}
 .lock{color:#424943;background:#e8ebe6}
 .action:disabled{background:#596961;cursor:not-allowed}
 
-@media(max-width:780px){.tagline{display:none}}
+@media(max-width:780px){
+  .bar{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:center;row-gap:5px;padding-block:10px}
+  .brand{justify-self:start}
+  .bar nav{grid-column:2;grid-row:1}
+  .tagline{grid-column:1/-1;border:0;padding:0;font-size:12px;line-height:1.4}
+}
 @media(max-width:380px){
   .wordmark span{letter-spacing:0}
   .badge{width:30px;height:30px;font-size:16px}
   .bar nav .home:not([aria-current]){display:none}
+}
+
+.app-option{margin-left:auto;color:var(--accent);font-size:13px;white-space:nowrap}
+.app-option:not([hidden])+nav{margin-left:0}
+#install{color:inherit;background:none;border:0;border-radius:6px;padding:8px;font:inherit;font-weight:600;cursor:pointer}
+#install svg{vertical-align:-3px;margin-right:4px}
+#install:hover{background:var(--soft)}
+#install-help{max-width:min(420px,92%);padding:24px;color:var(--ink);border:1px solid var(--line);border-radius:12px}
+#install-help::backdrop{background:#102c2780}
+#install-help p{font-size:15px;margin:16px 0}
+#install-help form{text-align:right}
+@media(max-width:780px){
+  .app-option{grid-column:2;grid-row:2;justify-self:end;font-size:12px}
+  .bar:has(.app-option:not([hidden])) .tagline{grid-column:1;grid-row:2}
+  #install{padding:5px 0}
+}
+@media(max-width:410px){
+  .bar .action span{display:none}
+  .tagline,.app-option{font-size:11px}
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -31,6 +32,9 @@ type tenant struct {
 	Subtitle string   `json:"subtitle,omitempty"`
 	Tagline  string   `json:"tagline,omitempty"`
 	Mark     string   `json:"mark,omitempty"`
+	SVGIcon  bool     `json:"svg_icon,omitempty"`
+	PWAHosts []string `json:"pwa_hosts,omitempty"`
+	icons    map[string][]byte
 }
 
 func (t tenant) endpoint() string { return "/bbs/" + t.ID + "/mcp" }
@@ -91,6 +95,11 @@ func loadDirectory(path string) (directory, error) {
 			}
 			hosts[host] = true
 		}
+		for j, host := range t.PWAHosts {
+			if !t.SVGIcon || !slices.Contains(t.WebHosts, host) || slices.Contains(t.PWAHosts[:j], host) {
+				return d, fmt.Errorf("invalid PWA hostname for board %d", i+1)
+			}
+		}
 	}
 	return d, nil
 }
@@ -127,6 +136,10 @@ func openTenants(config, root string, admin bool) (http.Handler, func(), error) 
 				return nil, nil, fmt.Errorf("board %d needs a unique owner-only token (0600, 64 lowercase hex characters)", i+1)
 			}
 			seen[token] = true
+		} else if t.SVGIcon {
+			if err = t.loadIcons(filepath.Dir(config)); err != nil {
+				return nil, nil, fmt.Errorf("board %d: %w", i+1, err)
+			}
 		}
 		dir := filepath.Join(root, t.ID)
 		for _, path := range []string{root, dir} {

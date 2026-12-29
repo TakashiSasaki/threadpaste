@@ -47,6 +47,27 @@ chmod 0700 "$HOME/.config/threadpaste"
 - 設定は起動時に読みます。ID やホスト名の重複、管理トークンの使い回し、指定した役割で使える板がない場合は起動に失敗します。Web プロセスはトークンを読み込みません。
 - ID ごとの保存先は `$XDG_STATE_HOME/threadpaste/boards/<id>/board.db` です。環境変数の既定値は `~/.local/state` です。両プロセスで実行ユーザーと保存先をそろえます。データの保存先はアプリが作成します。管理トークンを DB と一緒にコピーしないよう、設定とデータの実体が別ディレクトリにあることを確認してください。DB ごとに採番、本文、レス、画像 URL、全文検索、管理状態、再送判定が独立します。板の一覧を公開する機能や横断検索はありません。
 
+## アイコンと PWA
+
+文字の看板を使う場合は `mark` だけで動作します。長いキャッチコピーは `tagline`、板名の下の短い表示は `subtitle` で指定します。
+
+Web 用の板の設定で `"svg_icon": true` を指定すると、`mark` より優先して `<id>.svg` を看板とタブのアイコンに使います。Web 用の `boards.json` と同じディレクトリに、運営者が用意した正方形の SVG（64 KiB まで）を置きます。ファイルの内容はその板の各ホストの `/icon.svg` で公開されます。個人情報や外部参照を含めないでください。
+
+さらに `"pwa_hosts": ["alpha.example"]` を設定すると、その HTTPS サイトでアプリのインストールを案内します。ここに指定できるのは同じ板の Web ホストだけです。省略したホストではマニフェストやサービスワーカーを配信しません。PWA を有効にする場合、同じ場所に次の 3 つの PNG（各 1 MiB まで）も用意します。最後の 1 枚は端末側の切り抜きに備えて余白と不透明な背景を付けます。
+
+```sh
+# 板 alpha の例。Web 設定のディレクトリで実行します。
+umask 077
+chmod 0600 alpha.svg
+rsvg-convert -w 192 -h 192 -o alpha-192.png alpha.svg
+rsvg-convert -w 512 -h 512 -o alpha-512.png alpha.svg
+rsvg-convert -w 412 -h 412 --top 50 --left 50 --page-width 512 --page-height 512 \
+  -b '#004c3a' -o alpha-maskable.png alpha.svg
+chmod 0600 alpha-192.png alpha-512.png alpha-maskable.png
+```
+
+ファイルは Web プロセスの実行ユーザーが所有するモード 0600 の通常ファイルにします。設定・画像の変更後は Web プロセスを再起動します。管理 MCP 用のディレクトリには画像は不要です。
+
 ## 起動
 
 ```sh

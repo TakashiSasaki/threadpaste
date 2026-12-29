@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} ｜ {{.Brand.Name}}</title>
+{{if .Brand.SVGIcon}}<link rel="icon" href="/icon.svg" type="image/svg+xml" sizes="any">{{end}}
+{{if .PWA}}<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="theme-color" content="#004c3a">
+{{if eq .Screen "index"}}<script nonce="{{.Nonce}}" src="/install.js" defer></script>{{end}}{{end}}
 <link rel="stylesheet" href="/board.css">
 </head>
 <body>
@@ -11,15 +16,29 @@
 <header class="mast">
   <div class="wrap bar">
     <a class="brand" href="/" aria-label="{{.Brand.Name}} トップ">
-      <span class="badge" aria-hidden="true">{{if .Brand.Mark}}{{.Brand.Mark}}{{else}}&gt;&gt;{{end}}</span>
+      {{if .Brand.SVGIcon}}<img class="badge" src="/icon.svg" width="45" height="45" alt="" referrerpolicy="no-referrer">
+      {{else}}<span class="badge" aria-hidden="true">{{if .Brand.Mark}}{{.Brand.Mark}}{{else}}&gt;&gt;{{end}}</span>{{end}}
       <span class="wordmark">{{.Brand.Name}}{{with .Brand.Subtitle}}<span>{{.}}</span>{{end}}</span>
     </a>
     {{with .Brand.Tagline}}<span class="tagline">{{.}}</span>{{end}}
+    {{if and .PWA (eq .Screen "index")}}<div class="app-option" hidden>
+      <button type="button" id="install"><svg width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M3 12v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></svg>インストール</button>
+      <span id="installed" role="status" hidden>✓ インストール済み</span>
+    </div>{{end}}
     <nav aria-label="メイン"><a class="home" href="/" {{if eq .Screen "index"}}aria-current="page"{{end}}>投稿一覧</a>
     {{if or (eq .Screen "thread") (eq .Screen "new")}}<a class="nav-search" aria-label="掲示板全体を検索" href="/search">{{template "glass"}}</a>{{end}}
     {{if and (ne .Screen "new") (not .Settings.Paused)}}<a class="action" href="/new"><span aria-hidden="true">＋</span> 新規投稿</a>{{end}}</nav>
   </div>
 </header>
+{{if and .PWA (eq .Screen "index")}}
+<dialog id="install-help" aria-labelledby="install-title">
+  <h2 id="install-title">{{.Brand.Name}} をインストール</h2>
+  <p><strong>iPhone・iPad</strong><br>Safari の共有メニューで「ホーム画面に追加」を選びます。</p>
+  <p><strong>Android・パソコン</strong><br>ブラウザのメニューまたはアドレスバーから「インストール」「ホーム画面に追加」などを選びます。ブラウザによっては利用できません。</p>
+  <p>端末に掲示板の名前とアイコンが残ります。投稿を読むにはネット接続が必要です。</p>
+  <form method="dialog"><button class="action">閉じる</button></form>
+</dialog>
+{{end}}
 <main class="wrap" id="main">
 {{if .Settings.Notice}}<aside class="memo"><strong>管理人からのお知らせ</strong><p>{{.Settings.Notice}}</p></aside>{{end}}
 {{if .Settings.Paused}}<p class="memo">ただいま書き込みを休止しています。閲覧と検索はできます。</p>{{end}}

@@ -102,6 +102,7 @@ func references(id int64, c comment) []fragment {
 
 type view struct {
 	Brand                     tenant
+	PWA                       bool
 	Settings                  settings
 	Closed                    bool
 	Nonce                     string
@@ -152,12 +153,25 @@ func render(w http.ResponseWriter, status int, v view) {
 		http.Error(w, "表示できませんでした。", 500)
 		return
 	}
+	images := ""
+	if v.Brand.SVGIcon && (pic == nil || !pic.Inline) {
+		images = " 'self'"
+	}
 	if pic != nil && pic.Selected != "" {
 		if pic.Match == nil {
 			fail(w, 404, "指定された画像が見つかりません。")
 			return
 		}
-		policy += "; img-src " + pic.Origin
+		images += " " + pic.Origin
+	}
+	if images != "" {
+		policy += "; img-src" + images
+	}
+	if v.PWA && (pic == nil || !pic.Inline) {
+		policy += "; manifest-src 'self'"
+		if v.Screen == "index" {
+			policy += "; worker-src 'self'"
+		}
 	}
 	if v.Nonce != "" {
 		policy += "; script-src 'nonce-" + v.Nonce + "'"
