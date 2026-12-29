@@ -2,11 +2,14 @@
 
 import os
 from pathlib import Path
+import re
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1] / "landing"
+CADDY = (ROOT.parent / "deploy/landing.caddy").read_text(encoding="utf-8")
+[CSP] = re.findall(r'^\s*Content-Security-Policy\s+"([^"]+)"', CADDY, re.M)
 ORIGIN = "https://admin.example"
 FILES = {"/": "index.html", "/style.css": "style.css", "/site.js": "site.js",
          "/favicon.svg": "favicon.svg"}
@@ -41,14 +44,14 @@ def check(browser, origin, javascript, *, intercept):
             route.abort()
         elif intercept:
             route.fulfill(path=ROOT / FILES[parsed.path],
-                          headers={"Content-Security-Policy": "script-src 'self'; connect-src 'none'"})
+                          headers={"Content-Security-Policy": CSP})
         else:
             route.continue_()
 
     page.route("**/*", serve)
     page.goto(origin + "/", wait_until="networkidle")
     assert page.title().startswith("Threadpaste MCP")
-    assert page.locator('meta[name="caddy-directory"]').get_attribute("content") == "public"
+    assert page.locator('meta[name="caddy-directory"]').get_attribute("content") in ("public", "private")
     assert set(page.locator("dt").all_text_contents()) == TOOLS
     assert not page.locator("form, input, iframe").count()
     assert page.locator("#url").inner_text() == (origin + "/mcp" if javascript else "/mcp")

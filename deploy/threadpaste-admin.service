@@ -9,6 +9,7 @@ RuntimeDirectoryMode=0700
 # The application creates its private state directory. Some user managers
 # otherwise link it to an existing same-name configuration directory.
 WorkingDirectory=%t/threadpaste-admin
+Environment=XDG_STATE_HOME=%h/.local/state
 ExecStart=%h/.local/share/threadpaste/current/threadpaste -boards %h/.config/threadpaste/boards.json -mcp-socket %t/threadpaste-admin/mcp.sock
 Restart=on-failure
 RestartSec=3

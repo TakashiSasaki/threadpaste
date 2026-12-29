@@ -10,9 +10,22 @@ import subprocess
 import sys
 import tempfile
 
-import httpx
-from mcp import ClientSession, McpError
+import mcp
+from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+
+# v2 switched transports and renamed the exception. Both clients still
+# use the same MCP wire fields, exposed as Pydantic serialization aliases.
+if hasattr(mcp, "MCPError"):
+    import httpx2 as httpx
+    from mcp import MCPError
+else:
+    import httpx
+    from mcp import McpError as MCPError
+
+
+def wire(model):
+    return model.model_dump(by_alias=True)
 
 
 @contextmanager
@@ -38,16 +51,16 @@ async def exercise(sock, board, token, first):
     url = "http://admin.example/bbs/" + board + "/mcp"
     async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=sock), trust_env=False,
                                  headers={"Authorization": "Bearer " + token}) as http:
-        async with streamable_http_client(url, http_client=http) as (rx, tx, _):
+        async with streamable_http_client(url, http_client=http) as (rx, tx, *_):
             async with ClientSession(rx, tx) as session:
                 info = await session.initialize()
-                assert info.serverInfo.name == "threadpaste-" + board
+                assert wire(info)["serverInfo"]["name"] == "threadpaste-" + board
                 assert len((await session.list_tools()).tools) == 8
 
                 async def call(tool, **fields):
-                    resp = await session.call_tool(tool, fields)
-                    assert not resp.isError, (tool, resp.content)
-                    return resp.structuredContent
+                    result = wire(await session.call_tool(tool, fields))
+                    assert not result["isError"], (tool, result["content"])
+                    return result["structuredContent"]
 
                 status = await call("board_status")
                 assert status["board_id"] == board
@@ -80,26 +93,26 @@ async def all_boards(sock):
     url = "http://admin.example/mcp"
     async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=sock), trust_env=False,
                                  headers={"X-Threadpaste-Peer": "127.0.0.1"}) as http:
-        async with streamable_http_client(url, http_client=http) as (rx, tx, _):
+        async with streamable_http_client(url, http_client=http) as (rx, tx, *_):
             async with ClientSession(rx, tx) as session:
-                assert (await session.initialize()).serverInfo.name == "threadpaste-admin"
+                assert wire(await session.initialize())["serverInfo"]["name"] == "threadpaste-admin"
                 tools = (await session.list_tools()).tools
                 assert len(tools) == 10
                 for tool in tools:
-                    required = tool.inputSchema.get("required", [])
+                    required = wire(tool)["inputSchema"].get("required", [])
                     assert ("board_id" in required) == (tool.name not in ("list_boards", "search_all_boards"))
 
                 async def call(tool, **fields):
-                    resp = await session.call_tool(tool, fields)
-                    assert not resp.isError, (tool, resp.content)
-                    return resp.structuredContent
+                    result = wire(await session.call_tool(tool, fields))
+                    assert not result["isError"], (tool, result["content"])
+                    return result["structuredContent"]
 
                 try:
                     rejected = await session.call_tool("set_board", {"paused": True})
-                except McpError as e:
+                except MCPError as e:
                     assert e.error.code == -32602
                 else:
-                    assert rejected.isError
+                    assert wire(rejected)["isError"]
 
                 boards = (await call("list_boards"))["boards"]
                 assert [b["board_id"] for b in boards] == ["alpha", "beta"]

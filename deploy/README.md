@@ -4,6 +4,11 @@
 
 掲示板の配置を決める設定は、アプリのリポジトリと Web の配信ディレクトリの外に置きます。ここに載せたホスト名はすべて説明用です。実際の接続元リスト、管理トークン、投稿 DB、秘密鍵を Git に追加しないでください。
 
+1. 手元の 1 板は [ビルドと起動](../README.md#ローカルで試す) だけで試せます。
+2. 新規のサーバーには [Web と管理 MCP を分離して設置する例](#web-と管理-mcp-を分離して設置する) を使えます。管理は全板共通の OAuth のみが初期設定です。板別トークンは必要ありません。
+3. 通常の HTTPS と同じ板を別経路でも配信する場合は [Onion Service の例](#onion-service-で同じ板を配信する) を参照してください。
+4. [結合テスト](../README.md#任意の結合テスト) の `tests/deployment.py` で、公開や DNS 設定の前に配布例を試せます。
+
 ## 板の登録
 
 専用の非公開ディレクトリを作ります。
@@ -14,7 +19,7 @@ mkdir -p "$HOME/.config/threadpaste"
 chmod 0700 "$HOME/.config/threadpaste"
 ```
 
-次の例を `~/.config/threadpaste/boards.json` にモード 0600 で保存します。1 つ目は 2 つのホスト名で Web を配信し管理を有効にした板、2 つ目は管理のみの板です。
+以下は手動起動で両プロセスに同じ設定を渡す例です。`~/.config/threadpaste/boards.json` にモード 0600 で保存します。1 つ目は 2 つのホスト名で Web を配信し管理を有効にした板、2 つ目は管理のみの板です。この例では管理プロセスを起動する前に [板別トークン](#板別接続を併用する場合) と [OAuth](#管理用-https) の準備が必要です。ループバックの全プロセスを信頼できない場合は `allow_loopback` を削除します。
 
 ```json
 {
@@ -63,6 +68,8 @@ Web 用の板の設定で `"svg_icon": true` を指定すると、`mark` より�
 
 さらに `"pwa_hosts": ["alpha.example"]` を設定すると、その HTTPS サイトでアプリのインストールを案内します。ここに指定できるのは同じ板の Web ホストだけです。省略したホストではマニフェストやサービスワーカーを配信しません。PWA を有効にする場合、同じ場所に次の 3 つの PNG（各 1 MiB まで）も用意します。最後の 1 枚は端末側の切り抜きに備えて余白と不透明な背景を付けます。
 
+試すときは付属の [SVG](../landing/favicon.svg) を `alpha.svg` にコピーできます。以下の変換には `rsvg-convert`（Ubuntu の `librsvg2-bin`）を使います。
+
 ```sh
 # 板 alpha の例。Web 設定のディレクトリで実行します。
 umask 077
@@ -76,7 +83,13 @@ chmod 0600 alpha-192.png alpha-512.png alpha-maskable.png
 
 ファイルは Web プロセスの実行ユーザーが所有するモード 0600 の通常ファイルにします。設定・画像の変更後は Web プロセスを再起動します。管理 MCP 用のディレクトリには画像は不要です。
 
-## 起動
+稼働後は [テスト用の仮想環境](../README.md#任意の結合テスト) でリポジトリ直下から次の確認ができます。引数は自分が運用する PWA 有効なサイトのルートに置き換えます。実際の HTTPS サイトを読み込み、投稿はしません。Linux のデスクトップ版 Chromium の一時プロファイルにインストールし、インストール済み表示、単独起動、オフライン案内、復帰、アンインストールまで試します。画面のない Linux では `xvfb` と `xauth` を用意して先頭に `xvfb-run -a` を付けます。
+
+```sh
+python -IB tests/pwa.py https://alpha.example/
+```
+
+## 手動起動
 
 ```sh
 # 必要なプロセスだけ起動します。以下は別々の端末で実行する例です。
@@ -87,14 +100,76 @@ mkdir -m 0700 -p "$XDG_RUNTIME_DIR/threadpaste-web" "$XDG_RUNTIME_DIR/threadpast
 "$HOME/threadpaste" -boards "$HOME/.config/threadpaste/boards.json" -mcp-socket "$XDG_RUNTIME_DIR/threadpaste-admin/mcp.sock"
 ```
 
+異常終了後に手動起動で `address already in use` が出たら、プロセスを停止し、`ss -xlpn` でその絶対パスが待受中でないことを確認します。停止を確認できた自分の古いソケットだけを取り除いてから再起動します。起動時の一括削除は稼働中の別プロセスとの二重起動を招きます。下のユニットでは一時ディレクトリの管理を systemd に任せます。
+
+## Web と管理 MCP を分離して設置する
+
+Linux、systemd、ホームが `/home/bbs` の専用ユーザー `bbs` を使う例です。管理者が OS 側の作業を行い、それ以外は `bbs` でログインしてリポジトリ直下で実行します。以下は新規設置用です。既に設定や DB がある場合は [移行手順](#既存の単一板を移す) と現在のパスを確認し、サンプルで上書きしないでください。
+
+| プロセス | 設定ファイル | 受け付ける接続 |
+| --- | --- | --- |
+| [Web](threadpaste-web@.service) | [Web 用](web.example.json) を `~/.config/threadpaste-web/boards.json` に配置 | `/run/threadpaste-web-bbs/web.sock`。親 0750、ソケット 0660 |
+| [管理 MCP](threadpaste-admin.service) | [管理用](admin.example.json) を `~/.config/threadpaste/boards.json` に配置 | `/run/user/<UID>/threadpaste-admin/mcp.sock`。親 0700、ソケット 0600 |
+
+同じ板の `id` と表示名を両方に登録します。Web 側には管理設定やトークンを置きません。管理側では `web_hosts` と一緒に `pwa_hosts`、`svg_icon` も省きます。両ユニットとも `XDG_STATE_HOME` をそのユーザーの `~/.local/state` に固定しています。別の保存先を使っていた場合は更新前に両方の環境変数と Web 用の `BindPaths` をそろえます。保存先の違いは空の板ができる原因になります。
+
+### 設定と実行ファイルの配置
+
+[ビルド済みの実行ファイル](../README.md#ローカルで試す) と同じリビジョンの設定例を使います。
+
+```sh
+(
+  set -eu
+  umask 077
+  web="$HOME/.config/threadpaste-web"
+  admin="$HOME/.config/threadpaste"
+  app="$HOME/.local/share/threadpaste/current"
+  test ! -e "$web" && test ! -e "$admin" && test ! -e "$app" || exit 1
+  install -d -m 0700 "$web" "$admin" "$app" "$HOME/.local/state/threadpaste/boards"
+  install -m 0700 "$HOME/threadpaste" "$app/threadpaste"
+  install -m 0600 deploy/web.example.json "$web/boards.json"
+  install -m 0600 deploy/admin.example.json "$admin/boards.json"
+  install -m 0600 landing/favicon.svg "$web/alpha.svg"
+)
+```
+
+1. Web 用の例でホスト名を置き換え、`~/.config/threadpaste-web` で [PNG の生成](#アイコンと-pwa) を行います。文字だけで試す場合は `svg_icon` と `pwa_hosts` を省き、PNG の生成を省略できます。
+2. 管理用の例で `admin_host` と [発行元・本人の設定](#管理用-https) を置き換えます。同じホストで自分だけが利用する検証環境に限り、発行元を用意せずに `admin_all` 全体を `{"allow_loopback": true}` に置き換えて試せます。この場合はループバックに直接接続できる全プロセスが管理者になります。
+3. 既存の板を移す場合はサービスを起動する前に DB を配置します。新しい板は初回起動時に作成されます。
+
+### サービスの起動と常駐
+
+```sh
+# OS の管理者が実行
+sudo install -m 0644 deploy/threadpaste-web@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now threadpaste-web@bbs.service
+sudo loginctl enable-linger bbs
+
+# bbs のログインセッションで実行
+install -d -m 0700 "$HOME/.config/systemd/user"
+install -m 0644 deploy/threadpaste-admin.service "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload
+# ここで必要に応じて下記「署名鍵とアクセスの確認」のドロップインを適用
+systemctl --user enable --now threadpaste-admin.service
+systemctl is-active threadpaste-web@bbs.service
+systemctl --user is-active threadpaste-admin.service
+loginctl show-user bbs -p Linger
+id -u
+```
+
+両方が `active`、ログイン前からユーザーサービスを起動する場合は `Linger=yes` を確認します。`id -u` が Caddy 用の UID です。設定や実行ファイルの変更後は該当するサービスを `restart` します。ユニットを変更した場合はその前に対応する `daemon-reload` も実行します。
+
 ### Web 用のリバースプロキシ
 
-[Web 用の systemd システムユニット](threadpaste-web@.service) は `/home/<ユーザー名>` を使う Linux 向けの例です。Web と管理プロセスで別々の設定ファイルを使い、同じ板の ID と保存先を指定します。Web プロセスから管理用のトークンを読み取れないように、参照できるディレクトリを限定しています。
+[Caddyfile の例](Caddyfile.example) は Caddy 2.8 以降向けです。通常の HTTPS 用の DNS、証明書の発行条件、Caddy の実行ユーザーとリスナーを準備してください。配布用の設定は [`log_skip`](https://caddyserver.com/docs/caddyfile/directives/log_skip) を使います。2.8 より前の名称は `skip_log` です。ディレクティブを削ってしまうとリクエストが記録される場合があります。
 
-- 例としてユーザー `bbs` で動かす場合、実行ファイルを `/home/bbs/.local/share/threadpaste/current/threadpaste` に置きます。DB の親ディレクトリ `/home/bbs/.local/state/threadpaste/boards` と `/home/bbs/.config/threadpaste-web` をユーザー `bbs` が所有するモード 0700 のディレクトリとして用意します。
-- `/home/bbs/.config/threadpaste-web/boards.json` はモード 0600 にし、公開する板の `id`、表示名等と `web_hosts` を設定します。管理側と ID をそろえます。Web 用の設定に `admin_host`、`admin_all`、`admin`、トークンファイルは不要です。管理側の設定は `~/.config/threadpaste/boards.json` のままで、こちらでは `web_hosts` を省略できます。
-- ユニットを `/etc/systemd/system/` に設置し、`systemctl daemon-reload` と `systemctl enable --now threadpaste-web@bbs.service` を実行します。プロキシが別ユーザーの場合は Web ユニットのドロップインで `[Service]` の `Group=` にプロキシ用グループを指定します。ソケットはモード 0660、親ディレクトリは 0750 です。
-- 設定やリリースを変更したら対象プロセスを再起動します。各ドメインの DNS を設定してから [Caddy の設定](web.caddy) を以下のように読み込みます。実際のホスト名やユーザー名はローカルの設定だけに書きます。
+```sh
+sudo install -d -m 0755 /opt/threadpaste/deploy
+sudo install -m 0644 deploy/*.caddy /opt/threadpaste/deploy/
+```
+
+Web 用 Caddy が `bbs` と別ユーザーなら Web ユニットのドロップインで `[Service]` の `Group=` に専用グループを指定します。このグループは Web ソケットに接続するプロキシにだけ付与します。管理用ソケットの権限は変えません。
 
 ```caddyfile
 alpha.example, mirror.example {
@@ -104,9 +179,31 @@ alpha.example, mirror.example {
 
 この例は Caddy 2.8 の構文を使っています。2 つの HTTPS サイトに同じ板が表示されます。一方で投稿した内容は他方のサイトにも公開されます。配信経路が異なる場合も、同じ板の `web_hosts` にそれぞれの名前を指定できます。管理用のプロキシとソケットは Web 側では使いません。
 
-Web のリバースプロキシからは設定済みの正しい `Host` をポートなしで渡してください。未登録ホストは 404 になります。Tor で使う場合も各 Onion Service と転送先の対応を別途設定します。前段で受け付けるホストを検証し、対応する値に固定してください。閲覧者が任意に指定する転送ヘッダーを板の識別に使いません。
+Web のリバースプロキシからは設定済みの正しい `Host` をポートなしで渡してください。アプリは未登録ホストに 404 を返します。閲覧者が指定できる転送ヘッダーを板の識別に使いません。複数板の同一プロセスは OS ユーザーとプロセスの障害を共有します。別の運営者にホスト上の権限を渡す場合は、OS ユーザーとプロセスも分けてください。
 
-管理用 Unix ソケットの親は 0700、ソケット自体は 0600 です。Web と管理の待受を同時に指定できません。複数板の同一プロセスは OS ユーザーとプロセスの障害を共有します。別の運営者にホスト上の権限を渡す場合は、OS ユーザーとプロセスも分けてください。
+### Onion Service で同じ板を配信する
+
+HTTPS と Onion で同じ投稿を公開する任意の構成です。共通の投稿や看板から両者の関係が分かることがあります。サイト同士の関係を伏せたい場合は板を分けてください。
+
+1. [Tor の Onion Service 設置手順](https://community.torproject.org/onion-services/setup/) に従い、専用のサービスディレクトリを使います。下は `torrc` に追加する例です。既存のアドレスを継続する場合は元のディレクトリを保ち、対応する転送先だけを変更します。サービスディレクトリと秘密鍵は Tor の実行ユーザーだけが読めるようにします。
+
+```text
+HiddenServiceDir /var/lib/tor/threadpaste/
+HiddenServiceVersion 3
+HiddenServicePort 80 unix:/run/threadpaste-onion/web.sock
+```
+
+2. Tor の実行ユーザーで対象の設定を `tor --verify-config -f /path/to/torrc` で検証し、対象インスタンスに反映します。新規なら生成された `hostname` の名前で、Web 用 JSON の `mirror.example` を置き換えます。`pwa_hosts` は HTTPS ホストだけにします。**HTTPS 用の Caddyfile からは `, mirror.example` を取り除きます**。Onion の名前は公開 DNS や証明書の申請に使いません。
+3. [別プロセス用の Caddyfile](Caddyfile.onion.example) を非公開の場所へコピーし、`@board host` の `mirror.example` だけを同じ Onion 名に変更します。アドレスは完全一致で検査します。この Caddy は Unix ソケットのみで HTTP を受け、管理 API と自動 HTTPS を無効にします。通常 HTTPS 側にこのファイルをインポートしないでください。
+4. ソケットの権限を設定します。例えば専用グループを 2 つ作り、Web ユニットに `Group=board-web`、Onion 用 Caddy のユニットに `Group=onion-in`、`SupplementaryGroups=board-web`、`RuntimeDirectory=threadpaste-onion`、`RuntimeDirectoryMode=0750` を指定します。Tor には `onion-in` だけを追加します。こうすると Tor は入口にだけ接続でき、通常の Caddy が `bbs` なら所有者として Web ソケットに接続できます。グループを変更したサービスは再起動が必要です。
+5. 別プロセスの実行ユーザーで `caddy validate --adapter caddyfile --config /path/to/Caddyfile.onion` を実行します。Web を再起動し、専用 Caddy をこの設定で起動します。下の例で `ONION_HOST` は自分のサービス名です。入口ソケットで正しいホストの一覧が 200、HTTPS 側のホスト名やマニフェストが 404 になることを確認し、最後に Tor Browser でも開きます。ソケット直結の確認は Tor 経由の到達試験を兼ねません。
+
+```sh
+sock=/run/threadpaste-onion/web.sock
+curl --unix-socket "$sock" -o /dev/null -sS -w '%{http_code}\n' -H "Host: $ONION_HOST" http://localhost/
+curl --unix-socket "$sock" -o /dev/null -sS -w '%{http_code}\n' -H 'Host: alpha.example' http://localhost/
+curl --unix-socket "$sock" -o /dev/null -sS -w '%{http_code}\n' -H "Host: $ONION_HOST" http://localhost/manifest.webmanifest
+```
 
 ### 既存の単一板を移す
 
@@ -122,11 +219,27 @@ Web のリバースプロキシからは設定済みの正しい `Host` をポ�
 
 `admin_all` で次の一方または両方を設定します。どちらも既定は無効です。
 
-- `oauth` は [Pocket ID の API](https://pocket-id.org/docs/guides/apis) に対応します。リソースを管理 URL（例 `https://admin.example/mcp`）、権限を `threadpaste:admin`、署名方式を RS256 に設定し、利用するクライアントのみにこの権限を許可します。`issuer` は発行元の HTTPS オリジン、`subject` は管理人本人の固定の `sub` を指定します。いずれもトークンと完全一致する必要があります。署名、発行元、対象、時刻、管理人、権限を検証し、ID トークンは受け付けません。
-  - `jwks_socket` は同じホストで動く信頼できる発行元の Unix ソケットです。公開鍵の取得先は発行元の `/.well-known/jwks.json` に固定しています。付属ユニットの通信は Unix ソケットに限定されます。外部の発行元を使う場合は `jwks_socket` を省略し、発行元への HTTPS 接続と名前解決ができるようユニットの `RestrictAddressFamilies` を調整します。
+- `oauth` は [Pocket ID の API](https://pocket-id.org/docs/guides/apis) に対応します。リソースを管理 URL（例 `https://admin.example/mcp`）、権限を `threadpaste:admin`、署名方式を RS256 に設定します。利用するクライアントを正しいコールバック URL で登録して、この権限を許可します。`issuer` は発行元の HTTPS オリジン（ポート、パス、末尾のスラッシュなし）、`subject` は管理人本人の固定の `sub` を指定します。ID トークンは受け付けません。
 - `allow_loopback: true` は **Caddy にループバックから直接接続できる全プロセス** に認証なしで全操作を許可します。共有ホストや、外部の通信をループバック接続に変換するプロキシが前段にある場合は無効にしてください。Caddy が `X-Threadpaste-Peer` を TCP 接続元で上書きします。管理ソケットに直接書き込めるユーザーも信頼する必要があります。接続先は HTTPS のホスト名を維持したまま `127.0.0.1` または `::1` に解決します。
 
 OAuth を有効にすると `/.well-known/oauth-protected-resource/mcp` と `/.well-known/oauth-protected-resource` で [MCP の認可情報](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) を公開します。ここには板の一覧や管理人の ID は含まれません。
+
+### 署名鍵とアクセスの確認
+
+管理プロセスは発行元の `/.well-known/jwks.json` から検証鍵を取得します。[管理用の設定例](admin.example.json) の `jwks_socket` は、同じホスト上でこのパスを HTTP で提供する、信頼できる発行元の Unix ソケットです。管理用 Caddy や MCP 自身のソケットとは別です。管理プロセスに接続権があり、他ユーザーがソケットを差し替えられないことを確認します。
+
+HTTPS 経由で取得する場合は `jwks_socket` を削除します。管理ユニットのインストール後、起動前に `systemctl --user edit threadpaste-admin.service` で以下を追加し、DNS と発行元の HTTPS に到達できるようにします。管理用の待受には引き続き `AF_UNIX` が必要です。
+
+```ini
+[Service]
+RestrictAddressFamilies=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+```
+
+外部の発行元と接続する場合は [検証コード](../operator_oauth.go) の条件に合うか確認します。実トークンを外部の解析サイトに貼り付けないでください。
+
+- 署名用 JWKS は `use=sig`、`alg=RS256`、2048 ビット以上の RSA 公開鍵と一意の `kid` を使います。アクセストークンのヘッダーは対応する `kid` と `typ=at+jwt` または `application/at+jwt` が必要です。
+- `iss` と `sub` は設定と一致し、`aud` に管理 URL、空白区切りの `scope` に `threadpaste:admin` を含めます。`jti`、`client_id`、`iat`、`exp` は必須です。時刻の許容誤差は 0 秒です。両ホストの時計を同期し、未来の `iat` や `nbf`、期限切れの `exp` を確認します。
 
 ### 板別接続を併用する場合
 
@@ -144,7 +257,13 @@ for board in ("alpha",):
 PY
 ```
 
-[systemd ユーザーユニット](threadpaste-admin.service) は `~/.local/share/threadpaste/current/threadpaste` を実行します。Web 用サービスは起動しません。トークンを更新したら管理プロセスを再起動し、対応するクライアント側の秘密情報も更新します。
+トークンを更新したら管理プロセスを再起動し、対応するクライアント側の秘密情報も更新します。
+
+### 管理用の Caddy
+
+**管理用 Caddy は管理 MCP と同じ OS ユーザーで実行します。** 管理ソケットの親ディレクトリは所有者専用の 0700、ソケットは 0600 です。パッケージ標準の別ユーザーで実行すると接続できず 502 になる場合があります。権限を広げると管理側の接続元判定を任せる相手が増え、親が 0700 以外ならアプリが起動を拒否します。専用ユーザーの Caddy が信頼できる設定だけを読み込むようにします。
+
+例えば専用の Caddy を systemd システムサービスで動かす場合、`[Service]` に `User=bbs` を指定します。80、443 番の待受に権限が必要な OS では `AmbientCapabilities=CAP_NET_BIND_SERVICE` を使えます。Caddy が証明書を保存できる場所も確保します。既存の別サービスと同じ IP・ポートを同時に使わないでください。
 
 [全板用](admin-all.caddy) と [板別](admin.caddy) のうち、使う経路だけを管理専用の HTTPS サイトの中から読み込みます。第 1 引数に許可する接続元の `remote_ip` 行だけを含むファイル、第 2 引数に管理ソケットを、どちらも絶対パスで指定します。下のパスと UID は例です。
 
@@ -152,10 +271,23 @@ PY
 admin.example {
     import /opt/threadpaste/deploy/admin-all.caddy /etc/threadpaste/allowed.caddy /run/user/1000/threadpaste-admin/mcp.sock
     import /opt/threadpaste/deploy/admin.caddy /etc/threadpaste/allowed.caddy /run/user/1000/threadpaste-admin/mcp.sock
+    handle {
+        respond 404
+    }
 }
 ```
 
 接続元リストを省略せず、実際に接続を許可するアドレスだけを設定します。ローカル試験用の例は `remote_ip 127.0.0.1 ::1` です。プロキシは接続元と `Origin` を検査し、管理リクエストをアクセスログから除外します。別のゲートウェイを前段に置くと接続元が変わるため、その構成で許可範囲を確認してください。クエリやパスに認証情報は含めません。
+
+全板共通の設定だけを使う場合は [Caddyfile の例](Caddyfile.example) にあるように板別の `admin.caddy` を省きます。未定義の URL を 404 にする最後の `handle` は残します。Caddy ユーザーで `caddy validate --adapter caddyfile --config /path/to/Caddyfile` を実行し、成功した設定を対象の Caddy に反映します。許可元から OAuth のみの構成を試す例です。
+
+```sh
+curl -sS https://admin.example/.well-known/oauth-protected-resource/mcp
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://admin.example/mcp
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://admin.example/mcp/
+```
+
+認可情報の `resource`、未認証の 401、末尾スラッシュ付きの 404 の順に確認します。許可外の接続元からの `POST /mcp` は 403 です。認可後の読み取り確認には [ツール一覧と板の照合](../MCP.md#接続と確認) を使います。
 
 ## 管理 MCP の案内ページ
 
@@ -173,7 +305,9 @@ admin.example {
 }
 ```
 
-ページは表示中のホスト名から接続先を組み立てます。JavaScript が無効な場合は相対パスを表示します。案内用の GET と HEAD に限り検索エンジンへの掲載を許可します。自動照合方式の [Caddy Directory](https://github.com/TakashiSasaki/caddy-directory) では、静的ファイル用の `X-Caddy-Directory-MCP: restricted` と HTML の公開マーカーにより、案内ページと `/mcp` を「接続制限」付きで検出できます。掲載を望まない場合は HTML の `caddy-directory` を `private` に変更してから配布してください。
+ページは表示中のホスト名から接続先を組み立てます。JavaScript が無効な場合は相対パスを表示します。案内用の GET と HEAD に限り検索エンジンへの掲載を許可します。
+
+[Caddy Directory](https://github.com/TakashiSasaki/caddy-directory) との連携は任意です。配布例では静的ファイル用の `X-Caddy-Directory-MCP: restricted` と HTML の公開マーカーにより、案内ページと `/mcp` を「接続制限」付きで検出できます。掲載を望まない場合は配布先の HTML の `caddy-directory` を `private` に変更し、配布先の `landing.caddy` からもこの独自ヘッダーの行を除きます。これだけではページの閲覧や検索エンジンの登録を制限できません。案内自体を非公開にする場合は `landing.caddy` を読み込まないでください。
 
 Python の Playwright と Chromium がある環境で、リポジトリ直下から `python3 -IB tests/landing.py` を実行すると、外部サイトにアクセスせずに表示とコピー操作を確認できます。Chromium の実行ファイルを指定する場合は環境変数 `CHROMIUM` を使います。
 

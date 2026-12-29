@@ -1,0 +1,18 @@
+# Standalone Caddy process. Replace mirror.example with the exact v3 host
+# registered in the board's web_hosts. Keep it out of the public TLS site.
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+http://:80 {
+	bind unix//run/threadpaste-onion/web.sock|0660
+	@board host mirror.example
+	handle @board {
+		import /opt/threadpaste/deploy/web.caddy /run/threadpaste-web-bbs/web.sock
+	}
+	handle {
+		respond 404
+	}
+}

@@ -8,9 +8,11 @@ Go の実行ファイルに HTML、CSS、JavaScript と SQLite ドライバー�
 
 ## ローカルで試す
 
-Linux と Go 1.26 以降を使います。初回のビルドには Go モジュールの取得が必要です。
+Linux と Go 1.26.0 以降を使います。初回は Go モジュールを取得します。[go.mod](go.mod) の推奨ツールチェーンは Go 1.27.5 です。古い Go で [自動選択](https://go.dev/doc/toolchain) が有効だとツールチェーンも取得します。手元の Go 1.26.0 以降だけを使う場合は、以下のコマンドの前に `export GOTOOLCHAIN=local` を実行します。
 
 ```sh
+git clone https://github.com/TakashiSasaki/threadpaste.git threadpaste-src
+cd threadpaste-src
 go test ./...
 CGO_ENABLED=0 go build -trimpath -o "$HOME/threadpaste" .
 "$HOME/threadpaste" -version
@@ -18,7 +20,7 @@ CGO_ENABLED=0 go build -trimpath -o "$HOME/threadpaste" .
 ```
 
 ブラウザで [投稿一覧](http://127.0.0.1:18787/) を開きます。終了は Ctrl+C です。
-Git からビルドすると `-version` でコミットを確認できます。
+Git からビルドすると `-version` でコミットを確認できます。未コミットの変更があると `.dirty`、Git の履歴を含まないアーカイブからのビルドでは `dev` と表示します。
 
 - `-listen 127.0.0.1:18787` が既定です。TCP はループバックアドレスに限ります。
 - `-socket /path/to/web.sock` で、TCP の代わりに Unix ソケットを使えます。専用の親ディレクトリを用意してください。ソケットのモードは 0660 です。
@@ -36,6 +38,7 @@ Git からビルドすると `-version` でコミットを確認できます。
 - [管理 MCP の使い方](MCP.md) — クライアントの接続、全板用 10 ツールと板別 8 ツールの引数と結果、投稿の再送方法
 - [管理 MCP の案内ページ](deploy/README.md#管理-mcp-の案内ページ) — 公開用の接続案内と架空の掲示板を使った操作例
 - [サーバーの設置手順](deploy/README.md) — 板の登録、既存データの移行、トークンの準備、接続元制限
+- [Web と管理 MCP を分離して設置する例](deploy/README.md#web-と管理-mcp-を分離して設置する) — Linux、systemd、Caddy、Pocket ID、任意の Onion Service
 - [板ごとのアイコンと PWA](deploy/README.md#アイコンと-pwa) — SVG の看板と、インストールを案内するホストの選択
 
 ## アプリとして使う
@@ -92,18 +95,37 @@ go test -race ./...
 
 同時書き込み、再送、保存失敗時の巻き戻し、再オープン、ページをまたぐ参照、日本語検索、旧データへの索引作成、画像の選択と配信元の制限、表示のエスケープ、入力制限、待受範囲、テナント間の分離、管理操作と認証をテストします。
 
-Python 版 Playwright と対応するブラウザがある場合は、実行ファイルを指定して検索から画像の表示・非表示までを確認できます。JavaScript の有効・無効をそれぞれ試し、画像リクエストはブラウザ内で捕捉してテスト画像を返します。データベースは一時ディレクトリに作ります。
+`-race` の検証には cgo と C コンパイラを使います。掲示板の実行には Python、Caddy、Tor は不要です。
+
+### 任意の結合テスト
+
+リポジトリ直下で、使い捨ての Python 仮想環境を作ります。以下は Linux、Python 3.12 での例です。[テスト用の依存関係](tests/requirements.txt) は掲示板のビルドには使いません。ブラウザの実行に必要な OS ライブラリは [Playwright の手順](https://playwright.dev/python/docs/browsers#install-system-dependencies) に従って用意してください。
 
 ```sh
-python3 tests/browser.py "$HOME/threadpaste"
-python3 tests/browser.py "$HOME/threadpaste" --browser firefox
+python3 -m venv "$HOME/.venvs/threadpaste-tests"
+. "$HOME/.venvs/threadpaste-tests/bin/activate"
+python -m pip install -r tests/requirements.txt
+python -m playwright install chromium firefox
 ```
 
-Python の `mcp` と `httpx` が使える環境では、使い捨ての 2 つの掲示板を計 4 つのホスト名で開き、管理 MCP の全操作と再起動後の状態を確認できます。接続先は一時ディレクトリ内の Unix ソケットに限ります。
+次のテストは実運用の DB や認証情報を使いません。検索と画像の表示・非表示は JavaScript の有効・無効の両方で試し、画像リクエストにはブラウザ内でテスト画像を返します。案内ページは配布用の CSP を適用して確認します。
 
 ```sh
-python3 tests/operator.py "$HOME/threadpaste"
+python -IB tests/browser.py "$HOME/threadpaste"
+python -IB tests/browser.py "$HOME/threadpaste" --browser firefox
+python -IB tests/landing.py
+python -IB tests/operator.py "$HOME/threadpaste"
 ```
+
+管理 MCP のテストは一時ディレクトリ内の Unix ソケットを使い、2 つの掲示板と計 4 つのホスト名で全操作と再起動後の状態を確認します。Python MCP SDK 1.30.0 と 2.4.1 で確認しています。
+
+設置例の動作は Caddy 2.8 以降と `rsvg-convert`（Ubuntu では `librsvg2-bin`）を追加して試せます。待受はループバックと一時ディレクトリ内の Unix ソケットです。実ドメイン、Tor、Pocket ID は不要です。
+
+```sh
+python3 -IB tests/deployment.py "$HOME/threadpaste"
+```
+
+自分で設置した HTTPS サイトに対する [PWA の確認](deploy/README.md#アイコンと-pwa) は別の手順です。
 
 ## ライセンス
 

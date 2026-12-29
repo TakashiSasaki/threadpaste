@@ -1,0 +1,12 @@
+# For a Caddy process running as the same OS user as Threadpaste admin.
+# Use your own hosts, UID, socket paths and private remote_ip list.
+alpha.example, mirror.example {
+	import /opt/threadpaste/deploy/web.caddy /run/threadpaste-web-bbs/web.sock
+}
+
+admin.example {
+	import /opt/threadpaste/deploy/admin-all.caddy /etc/threadpaste/allowed.caddy /run/user/1000/threadpaste-admin/mcp.sock
+	handle {
+		respond 404
+	}
+}

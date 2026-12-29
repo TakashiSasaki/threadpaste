@@ -1,0 +1,4 @@
+# Optional verification only. Tested on CPython 3.12, Linux ARM64.
+mcp==2.4.1
+httpx2==2.18.4
+playwright==1.66.1

@@ -1,0 +1,13 @@
+{
+  "admin_host": "admin.example",
+  "admin_all": {
+    "oauth": {
+      "issuer": "https://auth.example",
+      "subject": "replace-with-owner-sub",
+      "jwks_socket": "/run/pocket-id.sock"
+    }
+  },
+  "boards": [
+    {"id": "alpha", "name": "一行掲示板"}
+  ]
+}

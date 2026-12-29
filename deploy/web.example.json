@@ -1,0 +1,13 @@
+{
+  "boards": [
+    {
+      "id": "alpha",
+      "name": "一行掲示板",
+      "subtitle": "きょうのメモ",
+      "tagline": "ROM 歓迎",
+      "web_hosts": ["alpha.example", "mirror.example"],
+      "svg_icon": true,
+      "pwa_hosts": ["alpha.example"]
+    }
+  ]
+}
