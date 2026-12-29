@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1] / "landing"
 ORIGIN = "https://admin.example"
@@ -40,7 +40,8 @@ def check(browser, origin, javascript, *, intercept):
             errors.append("Unexpected network access")
             route.abort()
         elif intercept:
-            route.fulfill(path=ROOT / FILES[parsed.path])
+            route.fulfill(path=ROOT / FILES[parsed.path],
+                          headers={"Content-Security-Policy": "script-src 'self'; connect-src 'none'"})
         else:
             route.continue_()
 
@@ -66,13 +67,13 @@ def check(browser, origin, javascript, *, intercept):
                 assert page.locator(f"#{panel} code").inner_text() in TOOLS
                 layout(page, width)
         page.locator('[data-copy="prompt"]').click()
-        page.wait_for_function("document.querySelector('#notice').textContent.includes('依頼文')")
+        expect(page.locator("#notice")).to_contain_text("依頼文")
         assert page.evaluate("navigator.clipboard.readText()") == page.locator("#search .prompt").inner_text()
         page.locator(".primary").click()
         assert page.url == origin + "/#connect"
         copy = page.locator('[data-copy="url"]')
         copy.click()
-        page.wait_for_function("document.querySelector('#notice').textContent.includes('URL')")
+        expect(page.locator("#notice")).to_contain_text("URL")
         assert page.evaluate("navigator.clipboard.readText()") == origin + "/mcp"
         page.evaluate("Object.defineProperty(navigator, 'clipboard', {value: undefined})")
         copy.click()
