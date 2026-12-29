@@ -80,7 +80,7 @@ Web と管理 MCP は同じ実行ファイルを別々のプロセスで起動�
 [ビルド手順](README.md#ローカルで試す) に従って実行ファイルを作り、[テスト用の Python 仮想環境](README.md#任意の結合テスト) を有効にしてリポジトリのルートから実行します。このテストだけならブラウザのダウンロードは不要です。
 
 ```sh
-python -IB tests/operator.py "$HOME/threadpaste"
+python -IB tests/mcp_operator.py "$HOME/threadpaste"
 ```
 
-[このテスト](tests/operator.py) は一時ディレクトリに 2 つの板と専用トークンを作り、Unix ソケット経由で全板用 10 ツールと板別 8 ツール、板の分離、再起動後の状態を確認します。実装は [全板用](operator_all.go)、[板別](operator.go)、[認証](operator_access.go)、[OAuth 検証](operator_oauth.go)、[HTTP 処理](operator_http.go)、[板ごとの経路設定](tenants.go) にあります。
+[このテスト](tests/mcp_operator.py) は一時ディレクトリに 2 つの板と専用トークンを作り、Unix ソケット経由で全板用 10 ツールと板別 8 ツール、板の分離、再起動後の状態を確認します。実装は [全板用](operator_all.go)、[板別](operator.go)、[認証](operator_access.go)、[OAuth 検証](operator_oauth.go)、[HTTP 処理](operator_http.go)、[板ごとの経路設定](tenants.go) にあります。

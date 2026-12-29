@@ -61,13 +61,24 @@ def request(where, host, path, expected, *, post=False, headers=None):
         conn.close()
 
 
-def check(binary, tmp):
+def check(binary, tmp, publish):
+    # Keep both copyable examples OAuth-only, including direct loopback clients.
+    docs = (ROOT / "deploy/README.md").read_text()
+    manual = json.loads(docs.split("```json\n", 1)[1].split("\n```", 1)[0])
+    for config in (manual, json.loads((ROOT / "deploy/admin.example.json").read_bytes())):
+        assert config["admin_all"]["oauth"]["issuer"]
+        assert config["admin_all"].get("allow_loopback", False) is False
     os.environ.update(HOME=str(tmp), XDG_CONFIG_HOME=str(tmp / "config"),
                       XDG_DATA_HOME=str(tmp / "data"), XDG_STATE_HOME=str(tmp / "state"))
     deploy = tmp / "deploy"
     deploy.mkdir()
     for filename in ("web.caddy", "admin-all.caddy"):
         shutil.copyfile(ROOT / "deploy" / filename, deploy / filename)
+    if publish:
+        shutil.copyfile(ROOT / "deploy/landing.caddy", deploy / "landing.caddy")
+        (tmp / "landing").mkdir()
+        for name in ("index.html", "style.css", "site.js", "favicon.svg"):
+            shutil.copyfile(ROOT / "landing" / name, tmp / "landing" / name)
     (tmp / "allowed.caddy").write_text("remote_ip 127.0.0.1 ::1\n")
     for role in ("web", "admin"):
         folder = tmp / role
@@ -95,6 +106,10 @@ def check(binary, tmp):
                                          option, sock], sock.exists))
         for name in ("Caddyfile.example", "Caddyfile.onion.example"):
             conf = (ROOT / "deploy" / name).read_text()
+            if publish and name == "Caddyfile.example":
+                marker = "# import /opt/threadpaste/deploy/landing.caddy "
+                assert conf.count(marker) == 1
+                conf = conf.replace(marker, marker[2:])
             conf = (conf.replace("/opt/threadpaste", str(tmp))
                     .replace("/etc/threadpaste/allowed.caddy", str(tmp / "allowed.caddy"))
                     .replace("/run/threadpaste-web-bbs/web.sock", str(web / "service.sock"))
@@ -130,7 +145,14 @@ def check(binary, tmp):
         request(port, host, "/mcp", 403, post=True, headers={"Origin": "https://alpha.example"})
         request(port, host, "/mcp/", 404, post=True)
         request(port, host, "/unknown", 404)
-        print("PASS split settings, two proxies, hostname and PWA restrictions, MCP and 404s")
+        for path in ("/admin/boards.json", "/boards.json", "/allowed.caddy", "/.git/config"):
+            request(port, host, path, 404)
+        for filename in ("index.html", "style.css", "site.js", "favicon.svg"):
+            path = "/" if filename == "index.html" else "/" + filename
+            raw = request(port, host, path, 200 if publish else 404)
+            if publish:
+                assert raw == (ROOT / "landing" / filename).read_bytes()
+        print("PASS split settings, both proxies, PWA, protected MCP and 404s, guide", publish)
 
 
 if __name__ == "__main__":
@@ -138,5 +160,6 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
-    with tempfile.TemporaryDirectory(dir="/tmp", prefix="tp-") as directory:
-        check(args.binary.resolve(strict=True), Path(directory))
+    for publish in (False, True):
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="tp-") as directory:
+            check(args.binary.resolve(strict=True), Path(directory), publish)

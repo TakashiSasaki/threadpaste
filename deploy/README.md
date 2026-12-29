@@ -19,13 +19,13 @@ mkdir -p "$HOME/.config/threadpaste"
 chmod 0700 "$HOME/.config/threadpaste"
 ```
 
-以下は手動起動で両プロセスに同じ設定を渡す例です。`~/.config/threadpaste/boards.json` にモード 0600 で保存します。1 つ目は 2 つのホスト名で Web を配信し管理を有効にした板、2 つ目は管理のみの板です。この例では管理プロセスを起動する前に [板別トークン](#板別接続を併用する場合) と [OAuth](#管理用-https) の準備が必要です。ループバックの全プロセスを信頼できない場合は `allow_loopback` を削除します。
+以下は手動起動で両プロセスに同じ設定を渡す例です。`~/.config/threadpaste/boards.json` にモード 0600 で保存します。1 つ目は 2 つのホスト名で Web を配信し管理を有効にした板、2 つ目は管理のみの板です。この例では管理プロセスを起動する前に [板別トークン](#板別接続を併用する場合) と [OAuth](#管理用-https) の準備が必要です。この例のままではローカル接続にも認証が必要です。`allow_loopback` の省略時も同じです。
 
 ```json
 {
   "admin_host": "admin.example",
   "admin_all": {
-    "allow_loopback": true,
+    "allow_loopback": false,
     "oauth": {
       "issuer": "https://auth.example",
       "subject": "replace-with-owner-sub",
@@ -91,12 +91,16 @@ python -IB tests/pwa.py https://alpha.example/
 
 ## 手動起動
 
+上の共用例では、先に [alpha.token の作成](#板別接続を併用する場合) と [OAuth の設定](#全板共通の-mcp) を済ませます。全板用だけなら `alpha` の `admin` キーを除きます。Web 用の設定を別に作るときは、Web ホストのない管理専用の `beta` も除きます。以下はログインした本人の `XDG_RUNTIME_DIR` がある Linux で実行します。
+
 ```sh
 # 必要なプロセスだけ起動します。以下は別々の端末で実行する例です。
+: "${XDG_RUNTIME_DIR:?ログインしたユーザーのランタイムディレクトリが必要です}"
 cfg="$HOME/.config/threadpaste/boards.json"
 mkdir -m 0700 -p "$XDG_RUNTIME_DIR/threadpaste-web" "$XDG_RUNTIME_DIR/threadpaste-admin"
 "$HOME/threadpaste" -boards "$cfg" -socket "$XDG_RUNTIME_DIR/threadpaste-web/web.sock"
-# 別の端末で、トークンを準備してから実行します。
+# 別の端末で同じ OS ユーザーとして実行します。
+: "${XDG_RUNTIME_DIR:?ログインしたユーザーのランタイムディレクトリが必要です}"
 "$HOME/threadpaste" -boards "$HOME/.config/threadpaste/boards.json" -mcp-socket "$XDG_RUNTIME_DIR/threadpaste-admin/mcp.sock"
 ```
 
@@ -293,12 +297,19 @@ curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://admin.example/mcp/
 
 全板用の `/mcp` を OAuth で運用する場合は、同じ管理ホストの `/` に[案内ページ](../landing/index.html)を公開できます。公開するファイルは [landing/](../landing/) の 4 点です。掲示板の画面を配信する `web/` や管理設定とは別の場所に配置します。例は架空のデータで動き、管理 MCP を呼び出しません。
 
-検証済みのコミットから `landing/` と [landing.caddy](landing.caddy) を取り出し、管理ホストの既存の制限を保ったまま、最後の `handle` の前に案内ページ用の `import` を追加してください。以下は全板用だけを有効にした例です。板別の管理経路も使っている場合は、その `import` も残します。
+[Caddyfile の例](Caddyfile.example) は公開を明示的に選べるよう、案内用の `import` をコメントにしています。[Web 用の配置](#web-用のリバースプロキシ) で [landing.caddy](landing.caddy) もコピーした上で、同じリビジョンから公開ファイルだけを以下のように置きます。新規設置で、配布先が未使用の場合の例です。
+
+```sh
+sudo install -d -m 0755 /opt/threadpaste/landing
+sudo install -m 0644 landing/index.html landing/favicon.svg landing/style.css landing/site.js /opt/threadpaste/landing/
+```
+
+管理ホストの接続元制限を維持して、最後の `handle` の前にある案内用 `import` のコメントを外します。以下は全板用だけを有効にした例です。板別の管理経路も使っている場合は、その `import` も残します。
 
 ```caddyfile
 admin.example {
     import /opt/threadpaste/deploy/admin-all.caddy /etc/threadpaste/allowed.caddy /run/user/1000/threadpaste-admin/mcp.sock
-    import /opt/threadpaste-site/current/deploy/landing.caddy /opt/threadpaste-site/current/landing
+    import /opt/threadpaste/deploy/landing.caddy /opt/threadpaste/landing
     handle {
         respond 404
     }

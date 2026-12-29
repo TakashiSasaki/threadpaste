@@ -1,6 +1,7 @@
 {
   "admin_host": "admin.example",
   "admin_all": {
+    "allow_loopback": false,
     "oauth": {
       "issuer": "https://auth.example",
       "subject": "replace-with-owner-sub",

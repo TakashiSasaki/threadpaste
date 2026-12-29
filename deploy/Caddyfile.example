@@ -6,6 +6,8 @@ alpha.example, mirror.example {
 
 admin.example {
 	import /opt/threadpaste/deploy/admin-all.caddy /etc/threadpaste/allowed.caddy /run/user/1000/threadpaste-admin/mcp.sock
+	# Optional public guide for OAuth. Publish only the four landing assets first.
+	# import /opt/threadpaste/deploy/landing.caddy /opt/threadpaste/landing
 	handle {
 		respond 404
 	}

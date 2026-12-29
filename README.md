@@ -29,6 +29,8 @@ Git からビルドすると `-version` でコミットを確認できます。�
 
 ## 複数の掲示板と管理 MCP
 
+[Netstate・Caddy Directory と組み合わせるチュートリアル](https://github.com/TakashiSasaki/caddy-directory/blob/main/docs/integration.ja.md) では、自分のドメインを公開する前に、一時的な掲示板と保護された管理 API、案内ページの自動掲載をまとめて試せます。
+
 複数の板を使う場合は非公開の設定ファイルを `-boards` で指定します。掲示板の ID ごとに SQLite ファイルを分け、公開する板だけに Web 用ホスト名を設定します。同じ板の `web_hosts` に複数のドメインを登録すると、どのドメインでも同じ投稿・レス・検索・管理状態を利用できます。未登録のホストに既定の掲示板を返すことはありません。単独起動用の `-db` とは併用できません。
 
 同じ実行ファイルを `-boards` と `-mcp-socket` で別プロセスとして起動すると、**管理人専用の MCP サーバー**を使えます。エージェントに「最近のスレを見せて」「このスレを固定して」と頼めます。投稿の検索、お知らせの掲載、書き込みの停止・再開、★ 管理人としての投稿・返信にも対応しています。
@@ -114,12 +116,12 @@ python -m playwright install chromium firefox
 python -IB tests/browser.py "$HOME/threadpaste"
 python -IB tests/browser.py "$HOME/threadpaste" --browser firefox
 python -IB tests/landing.py
-python -IB tests/operator.py "$HOME/threadpaste"
+python -IB tests/mcp_operator.py "$HOME/threadpaste"
 ```
 
-管理 MCP のテストは一時ディレクトリ内の Unix ソケットを使い、2 つの掲示板と計 4 つのホスト名で全操作と再起動後の状態を確認します。Python MCP SDK 1.30.0 と 2.4.1 で確認しています。
+管理 MCP のテストは一時ディレクトリ内の Unix ソケットを使い、2 つの掲示板と計 4 つのホスト名で全操作と再起動後の状態を確認します。Python MCP SDK 1.30.0 と 2.4.1 で確認しています。標準ライブラリの `operator` と衝突しないようにテスト名を `tests/mcp_operator.py` に変更しました。`CHROMIUM` と `FIREFOX` は対応する Playwright 用ブラウザのパスを明示する場合に指定します。
 
-設置例の動作は Caddy 2.8 以降と `rsvg-convert`（Ubuntu では `librsvg2-bin`）を追加して試せます。待受はループバックと一時ディレクトリ内の Unix ソケットです。実ドメイン、Tor、Pocket ID は不要です。
+設置例の動作は Caddy 2.8 以降と `rsvg-convert`（Ubuntu では `librsvg2-bin`）を追加して試せます。案内ページを公開する場合と非公開の場合の両方を検証します。待受はループバックと一時ディレクトリ内の Unix ソケットです。実ドメイン、Tor、Pocket ID は不要です。
 
 ```sh
 python3 -IB tests/deployment.py "$HOME/threadpaste"

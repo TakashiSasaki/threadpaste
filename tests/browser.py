@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
+import os
 from pathlib import Path
 import signal
 import subprocess
@@ -138,7 +139,7 @@ if __name__ == "__main__":
     parser.add_argument("--browser", choices=("chromium", "firefox"), default="chromium")
     args = parser.parse_args()
     with board(args.binary) as origin, sync_playwright() as pw:
-        browser = getattr(pw, args.browser).launch()
+        browser = getattr(pw, args.browser).launch(executable_path=os.environ.get(args.browser.upper()))
         for enabled in (False, True):
             check(browser, origin, enabled)
             print(f"{args.browser} JavaScript={enabled} OK")
