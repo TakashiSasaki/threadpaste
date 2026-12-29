@@ -2,20 +2,25 @@ package main
 
 import (
 	"bytes"
-	"crypto/rand"
+	"database/sql"
 	"fmt"
 	"mime"
 	"net/http"
 	"net/url"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/util"
 )
 
-const imageLimit = 2048
+const (
+	imageLimit      = 2048
+	postPictures    = 16
+	commentPictures = 4
+)
 
 var (
 	dnsLabel   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -90,7 +95,7 @@ type pictureChoice struct {
 	PostID           int64
 	Page             int
 	Selected, Origin string
-	Nonce            string
+	HasImages        bool
 	Inline           bool
 	Match            *picture
 }
@@ -105,9 +110,7 @@ func (p *pictureChoice) make(number, index int, raw, alt string) *picture {
 	if !ok {
 		return nil
 	}
-	if p.Selected == "" && p.Nonce == "" {
-		p.Nonce = rand.Text()
-	}
+	p.HasImages = true
 	id := fmt.Sprintf("%d-%d", number, index)
 	base := threadURL(p.PostID, p.Page)
 	show := fmt.Sprintf("/p/%d?page=%d&view=image", p.PostID, p.Page)
@@ -136,7 +139,54 @@ func (b *board) reveal(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "画像を選び直してください。")
 		return
 	}
+	if r.URL.Query().Get("view") == "inline" {
+		b.inlinePicture(w, r)
+		return
+	}
 	b.showThread(w, r, comment{}, "")
+}
+
+// Resolve only the selected post or reply. Never render other entries just
+// to extract a picture. The same parser and limits apply as on the full page.
+func (b *board) inlinePicture(w http.ResponseWriter, r *http.Request) {
+	selected := r.PostForm.Get("image")
+	ns, ix, _ := strings.Cut(selected, "-")
+	n, _ := strconv.Atoi(ns)
+	id, page := requestID(r), pageNumber(r.URL.Query().Get("page"))
+	choice := &pictureChoice{PostID: id, Page: page, Selected: selected, Inline: true}
+	if id == 0 || page == 0 || (n != 1 && page != pageOf(n)) {
+		fail(w, 404, "指定された画像が見つかりません。")
+		return
+	}
+	var body, raw, format string
+	var err error
+	if n == 1 {
+		var replies int
+		err = b.read.QueryRowContext(r.Context(), `SELECT body,format,replies,coalesce(i.url,'')
+            FROM posts p LEFT JOIN image_links i ON i.post_id=p.id AND i.number=1 WHERE p.id=?`, id).Scan(&body, &format, &replies, &raw)
+		if err == nil && page > pageOf(replies+1) {
+			err = sql.ErrNoRows
+		}
+	} else {
+		err = b.read.QueryRowContext(r.Context(), `SELECT body,coalesce(i.url,'') FROM comments
+            LEFT JOIN image_links i USING(post_id,number) WHERE post_id=? AND number=?`, id, n).Scan(&body, &raw)
+	}
+	if err != nil {
+		problem(w, err)
+		return
+	}
+	switch {
+	case ix == "0":
+		choice.Attached(n, raw)
+	case format == "markdown":
+		if _, err = choice.Markdown(body); err != nil {
+			fail(w, 500, "画像を表示できませんでした。")
+			return
+		}
+	case format != "code":
+		choice.Split(comment{Number: n, Body: body})
+	}
+	render(w, 200, view{Pictures: choice})
 }
 
 // Standalone image URLs in plain text and comments become opt-in controls.
@@ -144,8 +194,12 @@ func (b *board) reveal(w http.ResponseWriter, r *http.Request) {
 func (p *pictureChoice) Split(c comment) []fragment {
 	var parts []fragment
 	from, index := 0, 0
+	limit := commentPictures
+	if c.Number == 1 {
+		limit = postPictures
+	}
 	text := func(s string) {
-		if s == "" {
+		if p.Inline || s == "" {
 			return
 		}
 		if c.Number == 1 {
@@ -156,7 +210,7 @@ func (p *pictureChoice) Split(c comment) []fragment {
 		part.Body = s
 		parts = append(parts, references(p.PostID, part)...)
 	}
-	for at := 0; at < len(c.Body); {
+	for at := 0; at < len(c.Body) && index < limit; {
 		line, _, _ := strings.Cut(c.Body[at:], "\n")
 		trimmed := strings.TrimSpace(line)
 		if directPicture(trimmed) {
@@ -191,10 +245,16 @@ func (p *pictureChoice) markdownImage() func(util.BufWriter, []byte, ast.Node, b
 			return ast.WalkContinue, nil
 		}
 		img := node.(*ast.Image)
-		index++
-		pic := p.make(1, index, string(img.Destination), string(img.Text(source)))
+		if index >= postPictures {
+			return ast.WalkContinue, nil
+		}
+		pic := p.make(1, index+1, string(img.Destination), string(img.Text(source)))
 		if pic == nil {
 			return ast.WalkContinue, nil
+		}
+		index++
+		if p.Inline {
+			return ast.WalkSkipChildren, nil
 		}
 		var out bytes.Buffer
 		if err := pages.ExecuteTemplate(&out, "picture", pic); err != nil {

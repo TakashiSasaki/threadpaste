@@ -25,10 +25,10 @@
 </article>
 <section id="comments" aria-labelledby="comments-title">
   <div class="heading">
-    <h2 id="comments-title">コメント <span class="total">{{.Post.Replies}}</span></h2>
+    <h2 id="comments-title">レス <span class="total">{{.Post.Replies}}</span></h2>
     {{if gt .TotalPages 1}}<nav class="jump">
-      <a href="/p/{{.Post.ID}}#comments">最初</a>
-      <a href="{{link .Post.ID (inc .Post.Replies)}}">最新</a>
+      <a href="/p/{{.Post.ID}}#comments">1から読む</a>
+      <a href="{{link .Post.ID (inc .Post.Replies)}}">最新レス</a>
     </nav>{{end}}
   </div>
   {{if .Replies}}
@@ -49,11 +49,11 @@
   </div>
   {{template "pages" .}}
   {{else}}
-    <p class="first">まだコメントはありません。最初のコメントは 2 番になります。</p>
+    <p class="first">まだレスはありません。今なら 2 ゲット。</p>
   {{end}}
 </section>
 <section id="write" aria-labelledby="write-title">
-  <h2 id="write-title">コメントを書く</h2>
+  <h2 id="write-title">レスを書き込む</h2>
   <form class="paper form" method="post" action="/p/{{.Post.ID}}/comments?page={{.Page}}#write" autocomplete="off">
     <input name="key" type="hidden" value="{{.Key}}">
     {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
@@ -66,12 +66,13 @@
     <label>コメント <small>2,048文字まで</small>
       <textarea name="body" maxlength="2048" rows="5" required placeholder="&gt;&gt;1 のように番号で返信できます">
 {{.Draft.Body}}</textarea>
-      <span class="field-hint">画像のURL（.jpg、.png など）を1行に1つ書くと、その位置に表示ボタンが付きます。</span>
+      <span class="field-hint">画像のURL（.jpg、.png など）を1行に1つ書くと、その位置に表示ボタンが付きます（4枚まで）。</span>
     </label>
     {{template "imageField" .Draft.Image}}
-    {{if or .Pictures.Nonce .Pictures.Selected}}<noscript><span class="field-hint">画像を表示・非表示にするとページが再読み込みされ、書きかけのコメントは消えます。</span></noscript>{{end}}
+    <noscript><span class="field-hint">「返信」や画像の表示でページが再読み込みされます。書きかけのときは &gt;&gt;2 のように直接番号を入力してください。</span></noscript>
+    <span id="reply-hint" class="field-hint" role="status"></span>
     <div class="submit">{{template "notice"}}<button class="action" type="submit">書き込む</button></div>
   </form>
 </section>
-{{with .Pictures.Nonce}}<script nonce="{{.}}" src="/image.js"></script>{{end}}
+{{with .Nonce}}<script nonce="{{.}}" src="/thread.js"></script>{{end}}
 {{end}}

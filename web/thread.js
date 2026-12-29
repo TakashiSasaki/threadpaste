@@ -1,3 +1,28 @@
+// Keep unfinished replies in the page. No drafts go to the server or to
+// local storage. With scripts off the ordinary reply links still work.
+document.addEventListener("click", event => {
+  const link = event.target.closest("a.respond");
+  const draft = document.querySelector("#write textarea");
+  if (!link || !draft || event.defaultPrevented || event.button !== 0 ||
+      event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const number = new URL(link.href).searchParams.get("to");
+  if (!/^[1-9][0-9]*$/.test(number)) return;
+  event.preventDefault();
+  const hint = document.getElementById("reply-hint");
+  const prefix = draft.value && !draft.value.endsWith("\n") ? "\n" : "";
+  const ref = prefix + ">>" + number + "\n";
+  const end = draft.value.length;
+  if (end + ref.length > draft.maxLength) {
+    hint.textContent = "文字数の上限を超えるため、返信番号を追加できません。";
+  } else {
+    hint.textContent = "";
+    draft.setRangeText(ref, end, end, "end");
+  }
+  draft.focus({preventScroll:true});
+  draft.scrollTop = draft.scrollHeight;
+  draft.scrollIntoView({block:"center"});
+});
+
 // Ordinary form submission works without JavaScript. Where available, direct
 // that same POST into a local frame so unsent comments never leave the page.
 (() => {
@@ -28,7 +53,7 @@
       const image = frame.contentDocument?.querySelector("img.external");
       if (!image?.naturalWidth) {
         frame.remove();
-        hint.textContent = "画像を読み込めませんでした。";
+        hint.textContent = "画像を読み込めませんでした。URLや配信元の埋め込み制限をご確認ください。";
         button.textContent = "画像を表示";
         button.setAttribute("aria-expanded", "false");
         return;

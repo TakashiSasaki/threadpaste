@@ -18,6 +18,8 @@ import (
 	"github.com/yuin/goldmark/util"
 )
 
+const boardName = "貼り紙"
+
 //go:embed web/*
 var assets embed.FS
 
@@ -101,6 +103,7 @@ func references(id int64, c comment) []fragment {
 }
 
 type view struct {
+	Nonce                     string
 	Pictures                  *pictureChoice
 	Search                    searchOptions
 	Hits                      []searchHit
@@ -116,7 +119,8 @@ type view struct {
 }
 
 var pages = template.Must(template.New("board").Funcs(template.FuncMap{
-	"link": permalink,
+	"brand": func() string { return boardName },
+	"link":  permalink,
 	"kind": func(s string) string {
 		return map[string]string{"text": "テキスト", "code": "コード", "markdown": "Markdown"}[s]
 	},
@@ -131,34 +135,38 @@ var pages = template.Must(template.New("board").Funcs(template.FuncMap{
 
 func render(w http.ResponseWriter, status int, v view) {
 	var buf bytes.Buffer
-	if err := pages.ExecuteTemplate(&buf, "page", v); err != nil {
+	h := w.Header()
+	policy := h.Get("Content-Security-Policy")
+	pic := v.Pictures
+	var err error
+	if pic != nil && pic.Inline {
+		if pic.Match != nil {
+			err = pages.ExecuteTemplate(&buf, "imageView", pic.Match)
+		}
+		policy = "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+	} else {
+		err = pages.ExecuteTemplate(&buf, "page", v)
+	}
+	if err != nil {
 		log.Print("template rendering failed")
 		http.Error(w, "表示できませんでした。", 500)
 		return
 	}
-	h := w.Header()
-	if v.Pictures != nil && v.Pictures.Selected != "" {
-		if v.Pictures.Match == nil {
+	if pic != nil && pic.Selected != "" {
+		if pic.Match == nil {
 			fail(w, 404, "指定された画像が見つかりません。")
 			return
 		}
-		policy := h.Get("Content-Security-Policy")
-		// The optional in-place viewer is a separate, script-free document.
-		// Only that document can request the chosen host. The main page
-		// keeps its default-deny image policy and any unsent comment.
-		if v.Pictures.Inline {
-			buf.Reset()
-			if err := pages.ExecuteTemplate(&buf, "imageView", v.Pictures.Match); err != nil {
-				fail(w, 500, "画像を表示できませんでした。")
-				return
-			}
-			policy = "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
-		}
-		h.Set("Content-Security-Policy", policy+"; img-src "+v.Pictures.Origin)
-	} else if v.Pictures != nil && v.Pictures.Nonce != "" {
-		h.Set("Content-Security-Policy", h.Get("Content-Security-Policy")+"; frame-src 'self'; script-src 'nonce-"+v.Pictures.Nonce+"'")
+		policy += "; img-src " + pic.Origin
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if v.Nonce != "" {
+		policy += "; script-src 'nonce-" + v.Nonce + "'"
+		if pic != nil && pic.HasImages {
+			policy += "; frame-src 'self'"
+		}
+	}
+	h.Set("Content-Security-Policy", policy)
+	h.Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_, _ = buf.WriteTo(w)
 }

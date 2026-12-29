@@ -3,20 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} ｜ 貼り紙</title>
+<title>{{.Title}} ｜ {{brand}}</title>
 <link rel="stylesheet" href="/board.css">
 </head>
 <body>
 <a class="skip" href="#main">本文へ</a>
 <header class="mast">
   <div class="wrap bar">
-    <a class="brand" href="/" aria-label="貼り紙 トップ">
+    <a class="brand" href="/" aria-label="{{brand}} トップ">
       <svg aria-hidden="true" viewBox="0 0 40 40" width="38" height="38">
         <path fill="currentColor" d="M3 8Q3 3 8 3h24q5 0 5 5v19q0 5-5 5H19l-9 6v-6H8q-5 0-5-5Z"/>
         <path d="m11 12 5.8 5.7L11 23.4m11-11.4 5.8 5.7-5.8 5.7" fill="none" stroke="white" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>貼り紙
+      </svg>{{brand}}
     </a>
-    <span class="tagline">匿名テキスト掲示板</span>
+    <span class="tagline">草の根 BBS　／　ROM 歓迎</span>
     <nav aria-label="メイン"><a class="home" href="/" {{if eq .Screen "index"}}aria-current="page"{{end}}>投稿一覧</a>
     {{if or (eq .Screen "thread") (eq .Screen "new")}}<a class="nav-search" aria-label="掲示板全体を検索" href="/search">{{template "glass"}}</a>{{end}}
     {{if ne .Screen "new"}}<a class="action" href="/new"><span aria-hidden="true">＋</span> 新規投稿</a>{{end}}</nav>
@@ -30,7 +30,7 @@
 {{else}}<div class="empty"><h1>{{.Error}}</h1><a href="/">投稿一覧に戻る</a></div>
 {{end}}
 </main>
-<footer class="wrap"><span>貼り紙</span><span>時刻はすべて UTC</span></footer>
+<footer class="wrap"><span><b class="eof">[EOF]</b> {{brand}} BBS</span><span>時刻はすべて UTC</span></footer>
 </body>
 </html>{{end}}
 
@@ -48,7 +48,7 @@
 
 {{define "index"}}
 <div class="heading">
-  <h1>投稿一覧</h1>
+  <h1>スレッド一覧</h1>
   <nav class="sort" aria-label="並び順">
     <a href="/" {{if not .Newest}}aria-current="page"{{end}}>更新順</a>
     <a href="/?sort=new" {{if .Newest}}aria-current="page"{{end}}>新着順</a>
@@ -60,7 +60,7 @@
   {{range .Items}}
   <li class="row">
     <a class="rowlink" href="/p/{{.ID}}">
-      <span class="rowtitle">{{.Title}}</span>
+      <span class="rowtitle"><span class="board-no">#{{.ID}}</span> {{.Title}}</span>
       <span class="meta">
         <span class="kind {{.Format}}">{{kind .Format}}</span>
         {{if $.Newest}}<time datetime="{{datetime .Created}}">{{short .Created}}</time>
@@ -76,7 +76,7 @@
 <section class="empty paper">
   <p class="empty-icon" aria-hidden="true">&gt;&gt;1</p>
   <h2>まだ投稿がありません</h2>
-  <p>文章やコードを貼り付けて、最初のスレッドを作りましょう。</p>
+  <p>文章やコードを貼り付けて、最初のスレを立ててみませんか。</p>
   <a class="action" href="/new">最初の投稿を書く</a>
 </section>
 {{end}}
@@ -105,7 +105,7 @@
   <label>本文 <small>32,768文字まで</small>
     <textarea name="body" rows="12" maxlength="32768" spellcheck="false" required placeholder="ここに文章やコードを貼り付けてください">
 {{.Post.Body}}</textarea>
-    <span class="field-hint">画像を本文中に入れるには、テキストでは画像URL（.jpg、.png など）だけの行を、Markdown では <code>![説明](画像URL)</code> を使います。</span>
+    <span class="field-hint">画像を本文中に入れるには、テキストでは画像URL（.jpg、.png など）だけの行を、Markdown では <code>![説明](画像URL)</code> を使います（16枚まで）。</span>
   </label>
   {{template "imageField" .Post.Image}}
   <div class="submit">{{template "notice"}}<button class="action" type="submit">投稿を公開する</button></div>

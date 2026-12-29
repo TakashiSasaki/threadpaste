@@ -178,9 +178,10 @@ func TestIsolatedImageView(t *testing.T) {
 	addPost(t, b, post{Title: "テスト", Body: "文章だけ", Format: "text"})
 	addPost(t, b, post{Title: "画像あり", Body: "ここは元の投稿", Format: "text", Image: "https://photos.example.org/1.jpg"})
 	plain := do(t, h, "GET", "/p/1", nil, 200)
-	if strings.Contains(plain.Body.String(), "<script") || strings.Contains(plain.Header().Get("Content-Security-Policy"), "script-src") {
-		t.Fatal("unnecessary script on a text-only page")
+	if strings.Contains(plain.Header().Get("Content-Security-Policy"), "frame-src") {
+		t.Fatal("frame policy on a text-only thread")
 	}
+	mustContain(t, plain.Body.String(), `src="/thread.js"`)
 	var last string
 	for range 2 {
 		thread := do(t, h, "GET", "/p/2?view=inline&image=1-0", nil, 200)
@@ -192,13 +193,13 @@ func TestIsolatedImageView(t *testing.T) {
 		if !ok || !done || len(nonce) < 20 || nonce == last {
 			t.Fatal("missing or repeated nonce")
 		}
-		mustContain(t, thread.Body.String(), `nonce="`+nonce+`" src="/image.js"`)
+		mustContain(t, thread.Body.String(), `nonce="`+nonce+`" src="/thread.js"`)
 		if strings.Count(thread.Body.String(), nonce) != 1 {
 			t.Fatal("shared script nonce and submission key")
 		}
 		last = nonce
 	}
-	js := do(t, h, "GET", "/image.js", nil, 200)
+	js := do(t, h, "GET", "/thread.js", nil, 200)
 	if !strings.HasPrefix(js.Header().Get("Content-Type"), "text/javascript") || !strings.Contains(js.Body.String(), "formTarget") {
 		t.Fatal("missing viewer script")
 	}
@@ -209,5 +210,46 @@ func TestIsolatedImageView(t *testing.T) {
 		if strings.Contains(chosen.Body.String(), bad) {
 			t.Errorf("unexpected frame content %q", bad)
 		}
+	}
+}
+
+func TestPictureBudgetAndInlineSelection(t *testing.T) {
+	b := testBoard(t)
+	h := b.handler()
+	raw := "https://images.example.org/a.jpg\n"
+	for _, format := range []string{"text", "markdown"} {
+		line := raw
+		if format == "markdown" {
+			line = "![説明](https://images.example.org/a.jpg)\n\n"
+		}
+		id := addPost(t, b, post{Title: "画像の多いスレ", Format: format, Body: strings.Repeat(line, postPictures+8)})
+		if _, err := b.reply(t.Context(), id, rand.Text(), comment{Body: strings.Repeat(raw, commentPictures+6), Image: "https://pictures.example.org?id=1"}); err != nil {
+			t.Fatal(err)
+		}
+		base := threadURL(id, 1)
+		thread := do(t, h, "GET", base, nil, 200)
+		noPicture(t, thread)
+		html := thread.Body.String()
+		if strings.Count(html, `class="picture"`) != postPictures+commentPictures+1 {
+			t.Fatalf("wrong number of pictures for %s", format)
+		}
+		mustContain(t, html, "URLを確認", `<code dir="ltr">https://pictures.example.org?id=1</code>`, strings.Repeat(raw, 6))
+		for _, tc := range []struct {
+			pick string
+			want int
+		}{
+			{"1-16", 200}, {"1-17", 404}, {"2-4", 200}, {"2-5", 404}, {"2-0", 200}, {"3-0", 404}, {"2-00", 404},
+		} {
+			res := do(t, h, "POST", base+"?view=inline", url.Values{"image": {tc.pick}}, tc.want)
+			if tc.want == 404 {
+				noPicture(t, res)
+				continue
+			}
+			if strings.Contains(res.Body.String(), "<form") || strings.Count(res.Body.String(), "<img ") != 1 {
+				t.Fatal("frame contents")
+			}
+		}
+		noPicture(t, do(t, h, "POST", base+"?page=2&view=inline", url.Values{"image": {"2-0"}}, 404))
+		noPicture(t, do(t, h, "POST", base+"?page=2&view=inline", url.Values{"image": {"1-1"}}, 404))
 	}
 }

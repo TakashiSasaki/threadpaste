@@ -75,6 +75,10 @@ def check(browser, base, js):
     draft = "送信していないコメント"
     page.locator("textarea").fill(draft)
     block = page.locator("#image-1-1")
+    block.get_by_text("URLを確認").click()
+    expect(block.locator(".address code")).to_be_visible()
+    expect(block.locator(".address code")).to_have_text(image)
+    assert not requests
     block.get_by_role("button", name="画像を表示").click()
     target = block.frame_locator("iframe") if js else block
     img = target.locator("img")
@@ -90,6 +94,17 @@ def check(browser, base, js):
     assert not {"referer", "origin"}.intersection(requests[0][1])
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     shared = page.url
+    if js:
+        page.locator("#write [name=name]").fill("通りすがり")
+        page.locator("#write [name=sage]").check()
+        page.locator("#write [name=image_url]").fill(extra)
+        page.locator("#r1 .respond").click()
+        expect(page.locator("textarea")).to_have_value(draft + "\n>>1\n")
+        expect(page.locator("#write [name=name]")).to_have_value("通りすがり")
+        expect(page.locator("#write [name=sage]")).to_be_checked()
+        expect(page.locator("#write [name=image_url]")).to_have_value(extra)
+        expect(img).to_be_visible()
+        page.locator("textarea").fill(draft)
     block.get_by_role("button" if js else "link", name="画像を隠す").click()
     expect(block.get_by_role("button", name="画像を表示")).to_be_visible()
     if js:
@@ -99,6 +114,21 @@ def check(browser, base, js):
         page.goto(url)
         assert not page.locator("img, iframe").count()
     assert len(requests) == 1 and not context.cookies()
+    page.locator("textarea").fill("コメント本文")
+    page.locator("#write button.action").click()
+    expect(page.locator("#r2")).to_be_visible()
+    page.locator("textarea").fill("書きかけ")
+    page.locator("#r1 .respond").click()
+    page.locator("#r2 .respond").click()
+    if js:
+        expect(page.locator("textarea")).to_have_value("書きかけ\n>>1\n>>2\n")
+        page.locator("textarea").fill("字" * 2048)
+        page.locator("#r1 .respond").click()
+        expect(page.locator("textarea")).to_have_value("字" * 2048)
+        expect(page.locator("#reply-hint")).to_contain_text("上限")
+    else:
+        expect(page.locator("textarea")).to_have_value(">>2\n")
+    assert len(requests) == 1
     context.close()
 
 

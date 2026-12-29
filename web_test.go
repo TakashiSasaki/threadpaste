@@ -77,7 +77,7 @@ func TestAnonymousPosting(t *testing.T) {
 	}
 	page := do(t, h, "GET", "/p/1?to=2", nil, 200).Body.String()
 	mustContain(t, page, `id="r2"`, `class="ref" href="/p/1#r1"`, "&gt;&gt;2\n</textarea>", "引用します &lt;img&gt; &gt;&gt;5")
-	for _, bad := range []string{`id="r3"`, `href="/p/1#r5"`, "<script", "<img", ck, key, `name="visibility"`, `name="delete"`} {
+	for _, bad := range []string{`id="r3"`, `href="/p/1#r5"`, "<script>", "<img", ck, key, `name="visibility"`, `name="delete"`} {
 		if strings.Contains(page, bad) {
 			t.Fatalf("unexpected %q", bad)
 		}
@@ -124,7 +124,7 @@ func TestRendering(t *testing.T) {
 	addPost(t, b, post{Title: "</title><script>", Body: body, Format: "markdown"})
 	got := do(t, h, "GET", "/p/1", nil, 200).Body.String()
 	mustContain(t, got, "<strong>太字</strong>", "&lt;img&gt;", "&lt;/title&gt;", "画像")
-	if strings.Count(got, "<script") != 1 || !strings.Contains(got, `src="/image.js"></script>`) {
+	if strings.Count(got, "<script") != 1 || !strings.Contains(got, `src="/thread.js"></script>`) {
 		t.Fatal("only the built-in viewer script is allowed")
 	}
 	for _, bad := range []string{"alert(1)", "<img", `href="http`, `src="http`, "ZgotmplZ"} {

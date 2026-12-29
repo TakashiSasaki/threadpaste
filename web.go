@@ -29,8 +29,8 @@ func (b *board) handler() http.Handler {
 	mux.HandleFunc("POST /p/{id}", b.reveal)
 	mux.HandleFunc("GET /p/{id}/raw", b.raw)
 	mux.HandleFunc("POST /p/{id}/comments", b.write)
-	mux.HandleFunc("GET /image.js", func(w http.ResponseWriter, r *http.Request) {
-		js, _ := assets.ReadFile("web/image.js")
+	mux.HandleFunc("GET /thread.js", func(w http.ResponseWriter, r *http.Request) {
+		js, _ := assets.ReadFile("web/thread.js")
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		_, _ = w.Write(js)
 	})
@@ -224,7 +224,8 @@ func (b *board) showThread(w http.ResponseWriter, r *http.Request, draft comment
 		Error: message, Draft: draft, Key: rand.Text(), Pictures: &pictureChoice{PostID: p.ID, Page: page}}
 	if r.Method == http.MethodPost && message == "" {
 		v.Pictures.Selected = r.PostForm.Get("image")
-		v.Pictures.Inline = q.Get("view") == "inline"
+	} else {
+		v.Nonce = rand.Text()
 	}
 	status := http.StatusOK
 	if message != "" {

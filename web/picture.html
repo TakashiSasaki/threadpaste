@@ -13,6 +13,7 @@
   </span>
   {{if .Visible}}{{template "externalImage" .}}{{end}}
   {{if .Label}}<span class="caption">{{.Label}}</span>{{end}}
+  <span class="address"><input type="checkbox" id="address-{{.ID}}"><label for="address-{{.ID}}">URLを確認</label><code dir="ltr">{{.URL}}</code></span>
   {{if not .Visible}}<span class="field-hint" role="status">表示すると、この配信元に接続します。</span>{{end}}
 </span>{{end}}
 
