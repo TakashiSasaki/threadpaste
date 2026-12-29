@@ -156,7 +156,7 @@ type lookupInput struct {
 	Query string `json:"query" jsonschema:"128文字、8語まで"`
 	Scope string `json:"scope,omitempty" jsonschema:"all / title / body / comments"`
 	ID    int64  `json:"thread_id,omitempty" jsonschema:"省略時は全体を検索"`
-	Page  int    `json:"page,omitempty"`
+	Page  int    `json:"page,omitempty" jsonschema:"1ページ20件。既定は1。最終ページを超えるとエラー"`
 }
 type resultItem struct {
 	ID      int64  `json:"thread_id"`
@@ -188,11 +188,18 @@ func (b *board) lookup(ctx context.Context, a lookupInput) (lookupOutput, error)
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	hits, n, err := b.find(ctx, s, max(a.Page, 1))
+	if err != nil {
+		return o, err
+	}
+	// The window count is carried by each hit. An empty later page has no total.
+	if len(hits) == 0 && a.Page > 1 {
+		return o, inputError("このページはありません。")
+	}
 	o.Total = n
 	for _, h := range hits {
 		o.Items = append(o.Items, resultItem{h.ID, h.Number, unmark(h.Title), unmark(h.Snippet)})
 	}
-	return o, err
+	return o, nil
 }
 
 type boardInput struct {

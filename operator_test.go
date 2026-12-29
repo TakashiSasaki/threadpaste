@@ -68,6 +68,33 @@ func invoke(t *testing.T, h http.Handler, id, token, name string, args arguments
 	return r["structuredContent"].(map[string]any)
 }
 
+func TestOperatorSearchPages(t *testing.T) {
+	b := testBoard(t)
+	b.tenant = tenant{ID: "demo", Name: "案内所"}
+	token := strings.Repeat("a", 64)
+	h := b.operatorHTTP("admin.example", token)
+	search := func(page int, bad bool) arguments {
+		t.Helper()
+		return invoke(t, h, "demo", token, "search_posts", arguments{"query": "検索", "page": page}, bad)
+	}
+	if r := search(1, false); r["total"] != float64(0) || len(r["results"].([]any)) != 0 {
+		t.Fatal(r)
+	}
+	id := addPost(t, b, post{Title: "検索", Body: "本文", Format: "text"})
+	for range hitsPerPage {
+		if _, err := b.reply(t.Context(), id, rand.Text(), comment{Body: "検索"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for page, want := range map[int]int{1: hitsPerPage, 2: 1} {
+		r := search(page, false)
+		if r["total"] != float64(hitsPerPage+1) || len(r["results"].([]any)) != want {
+			t.Fatalf("page %d: %v", page, r)
+		}
+	}
+	search(3, true)
+}
+
 func TestOperatorTransport(t *testing.T) {
 	b := testBoard(t)
 	b.tenant = tenant{ID: "demo", Name: "案内所"}

@@ -108,6 +108,7 @@ func TestAllBoards(t *testing.T) {
 		if s := allCall(t, h, "search_posts", arguments{"board_id": id, "query": "共通"}, false); s["total"] != float64(1) {
 			t.Fatal(s)
 		}
+		allCall(t, h, "search_posts", arguments{"board_id": id, "query": "共通", "page": 2}, true)
 	}
 	allCall(t, h, "set_board", arguments{"board_id": "a", "paused": true, "notice": "休止中"}, false)
 	allCall(t, h, "set_thread", arguments{"board_id": "a", "thread_id": 1, "pinned": true, "locked": true}, false)

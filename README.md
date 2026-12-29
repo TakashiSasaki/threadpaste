@@ -119,7 +119,14 @@ python -IB tests/landing.py
 python -IB tests/mcp_operator.py "$HOME/threadpaste"
 ```
 
-管理 MCP のテストは一時ディレクトリ内の Unix ソケットを使い、2 つの掲示板と計 4 つのホスト名で全操作と再起動後の状態を確認します。Python MCP SDK 1.30.0 と 2.4.1 で確認しています。標準ライブラリの `operator` と衝突しないようにテスト名を `tests/mcp_operator.py` に変更しました。`CHROMIUM` と `FIREFOX` は対応する Playwright 用ブラウザのパスを明示する場合に指定します。
+WebKit で同じ閲覧・投稿操作を試す場合は、WebKit 用の OS ライブラリを用意して以下を実行します。これは Playwright の WebKit での確認です。iPhone や iPad へのインストールは実機で別途確認してください。Playwright 用ブラウザの実行ファイルを指定するときは、種類に応じて `CHROMIUM`、`FIREFOX`、`WEBKIT` を設定します。
+
+```sh
+python -m playwright install webkit
+python -IB tests/browser.py "$HOME/threadpaste" --browser webkit
+```
+
+管理 MCP のテストは一時ディレクトリ内の Unix ソケットを使い、2 つの掲示板と計 4 つのホスト名で全操作と再起動後の状態を確認します。Python MCP SDK 1.30.0 と 2.4.1 で確認しています。標準ライブラリの `operator` と衝突しないようにテスト名を `tests/mcp_operator.py` に変更しました。
 
 設置例の動作は Caddy 2.8 以降と `rsvg-convert`（Ubuntu では `librsvg2-bin`）を追加して試せます。案内ページを公開する場合と非公開の場合の両方を検証します。待受はループバックと一時ディレクトリ内の Unix ソケットです。実ドメイン、Tor、Pocket ID は不要です。
 

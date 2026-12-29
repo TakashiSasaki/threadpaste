@@ -136,7 +136,7 @@ def check(browser, base, js):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    parser.add_argument("--browser", choices=("chromium", "firefox"), default="chromium")
+    parser.add_argument("--browser", choices=("chromium", "firefox", "webkit"), default="chromium")
     args = parser.parse_args()
     with board(args.binary) as origin, sync_playwright() as pw:
         browser = getattr(pw, args.browser).launch(executable_path=os.environ.get(args.browser.upper()))

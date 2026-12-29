@@ -34,6 +34,7 @@ Web と管理 MCP は同じ実行ファイルを別々のプロセスで起動�
 - `read_entry` には `board_id`、`thread_id`、`number` が必要です。横断検索結果のこの 3 項目をそのまま渡すと、該当箇所の全文を読めます。
 - `search_all_boards` と `search_posts` には `query` が必須です。空白区切りで AND 検索します。上限は 128 文字、8 語です。`scope` は `all`（既定）、`title`（タイトル）、`body`（スレ本文）、`comments`（レス）から選べます。`search_posts` で `thread_id` を指定すると、そのスレ内だけを検索します。
 - 横断検索の続きは対象の板で `search_posts` を使います。`list_threads` と `search_posts` の `page` は省略すると 1 です。1 ページに一覧は最大 24 スレ、検索は最大 20 件を返します。
+- `search_posts` の `total` は全ページの一致件数です。1 ページ目で一致がなければ `total: 0` と空の `results` を返します。`page × 20` が `total` 未満のときだけ次のページがあります。最終ページを超えると `isError: true` で「このページはありません。」と返します。
 
 ## 掲示板とスレの設定
 
