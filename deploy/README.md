@@ -12,7 +12,7 @@ mkdir -p "$HOME/.config/threadpaste"
 chmod 0700 "$HOME/.config/threadpaste"
 ```
 
-次の例を `~/.config/threadpaste/boards.json` にモード 0600 で保存します。1 つ目は Web と管理を有効にした板、2 つ目は管理のみの板です。
+次の例を `~/.config/threadpaste/boards.json` にモード 0600 で保存します。1 つ目は 2 つのホスト名で Web を配信し管理を有効にした板、2 つ目は管理のみの板です。
 
 ```json
 {
@@ -24,7 +24,7 @@ chmod 0700 "$HOME/.config/threadpaste"
       "subtitle": "きょうのメモ",
       "tagline": "ROM 歓迎",
       "mark": "一",
-      "web_host": "alpha.example",
+      "web_hosts": ["alpha.example", "mirror.example"],
       "admin": true
     },
     {
@@ -38,7 +38,9 @@ chmod 0700 "$HOME/.config/threadpaste"
 
 - `id` は永続的な内部 ID です。半角小文字の英数字で始め、2 文字目からはハイフンも使えます。全体で 1～32 文字です。管理 URL に現れるため秘密の文字列やドメインは使わないでください。
 - `name` は必須で 48 文字までです。`subtitle` は 48 文字、`tagline` は 100 文字、左上の `mark` は 2 文字までで、それぞれ省略できます。公開されるのは表示用の文字列です。
-- `web_host` を省略した板は Web プロセスのルーティングに入りません。複数の板を同時に配信するには板ごとに異なるホスト名を指定します。ホスト名はポート番号・スキーム・末尾のドットなしの小文字 ASCII で指定します。ワイルドカードは使えません。
+- `web_hosts` は同じ板を配信するホスト名の配列です。従来の文字列 `web_host` も引き続き使えます。両方あれば合わせて登録します。どちらにもホスト名がなければ、その板は Web では配信されません。
+- ホスト名はポート番号・スキーム・末尾のドットなしの小文字 ASCII で指定します。ワイルドカード、同じ名前の重複、他の板または管理ホストとの重複は許可しません。
+- 同一の板に複数のホスト名を割り当てても、DB、検索索引、管理状態、同時検索数の上限は共通です。リンクや投稿後の移動先は相対パスなので、別のホスト名に転送されません。各画面からのフォーム送信は同じオリジンを使います。
 - `admin` は既定で無効です。有効にする場合は管理専用の `admin_host` と板ごとのトークンファイルが必要です。各板は Web と管理の少なくとも一方を有効にします。
 - 設定は起動時に読みます。ID やホスト名の重複、管理トークンの使い回し、指定した役割で使える板がない場合は起動に失敗します。Web プロセスはトークンを読み込みません。
 - ID ごとの保存先は `$XDG_STATE_HOME/threadpaste/boards/<id>/board.db` です。環境変数の既定値は `~/.local/state` です。両プロセスで実行ユーザーと保存先をそろえます。データの保存先はアプリが作成します。管理トークンを DB と一緒にコピーしないよう、設定とデータの実体が別ディレクトリにあることを確認してください。DB ごとに採番、本文、レス、画像 URL、全文検索、管理状態、再送判定が独立します。板の一覧を公開する機能や横断検索はありません。
@@ -53,6 +55,23 @@ mkdir -m 0700 -p "$XDG_RUNTIME_DIR/threadpaste-web" "$XDG_RUNTIME_DIR/threadpast
 # 別の端末で、トークンを準備してから実行します。
 "$HOME/threadpaste" -boards "$HOME/.config/threadpaste/boards.json" -mcp-socket "$XDG_RUNTIME_DIR/threadpaste-admin/mcp.sock"
 ```
+
+### Web 用のリバースプロキシ
+
+[Web 用の systemd システムユニット](threadpaste-web@.service) は `/home/<ユーザー名>` を使う Linux 向けの例です。Web と管理プロセスで別々の設定ファイルを使い、同じ板の ID と保存先を指定します。Web プロセスから管理用のトークンを読み取れないように、参照できるディレクトリを限定しています。
+
+- 例としてユーザー `bbs` で動かす場合、実行ファイルを `/home/bbs/.local/share/threadpaste/current/threadpaste` に置きます。DB の親ディレクトリ `/home/bbs/.local/state/threadpaste/boards` と `/home/bbs/.config/threadpaste-web` をユーザー `bbs` が所有するモード 0700 のディレクトリとして用意します。
+- `/home/bbs/.config/threadpaste-web/boards.json` はモード 0600 にし、公開する板の `id`、表示名等と `web_hosts` を設定します。管理側と ID をそろえます。Web 用の設定に `admin_host`、`admin`、トークンファイルは不要です。管理側の設定は `~/.config/threadpaste/boards.json` のままで、こちらでは `web_hosts` を省略できます。
+- ユニットを `/etc/systemd/system/` に設置し、`systemctl daemon-reload` と `systemctl enable --now threadpaste-web@bbs.service` を実行します。プロキシが別ユーザーの場合は Web ユニットのドロップインで `[Service]` の `Group=` にプロキシ用グループを指定します。ソケットはモード 0660、親ディレクトリは 0750 です。
+- 設定やリリースを変更したら対象プロセスを再起動します。各ドメインの DNS を設定してから [Caddy の設定](web.caddy) を以下のように読み込みます。実際のホスト名やユーザー名はローカルの設定だけに書きます。
+
+```caddyfile
+alpha.example, mirror.example {
+    import /opt/threadpaste/deploy/web.caddy /run/threadpaste-web-bbs/web.sock
+}
+```
+
+この例は Caddy 2.8 の構文を使っています。2 つの HTTPS サイトに同じ板が表示されます。一方で投稿した内容は他方のサイトにも公開されます。配信経路が異なる場合も、同じ板の `web_hosts` にそれぞれの名前を指定できます。管理用のプロキシとソケットは Web 側では使いません。
 
 Web のリバースプロキシからは設定済みの正しい `Host` をポートなしで渡してください。未登録ホストは 404 になります。Tor で使う場合も各 Onion Service と転送先の対応を別途設定します。前段で受け付けるホストを検証し、対応する値に固定してください。閲覧者が任意に指定する転送ヘッダーを板の識別に使いません。
 

@@ -23,13 +23,14 @@ type directory struct {
 }
 
 type tenant struct {
-	ID       string `json:"id"`
-	WebHost  string `json:"web_host,omitempty"`
-	Admin    bool   `json:"admin,omitempty"`
-	Name     string `json:"name"`
-	Subtitle string `json:"subtitle,omitempty"`
-	Tagline  string `json:"tagline,omitempty"`
-	Mark     string `json:"mark,omitempty"`
+	ID       string   `json:"id"`
+	WebHost  string   `json:"web_host,omitempty"` // Single-host configurations remain valid.
+	WebHosts []string `json:"web_hosts,omitempty"`
+	Admin    bool     `json:"admin,omitempty"`
+	Name     string   `json:"name"`
+	Subtitle string   `json:"subtitle,omitempty"`
+	Tagline  string   `json:"tagline,omitempty"`
+	Mark     string   `json:"mark,omitempty"`
 }
 
 func (t tenant) endpoint() string { return "/bbs/" + t.ID + "/mcp" }
@@ -71,15 +72,25 @@ func loadDirectory(path string) (directory, error) {
 	}
 	ids := map[string]bool{}
 	hosts := map[string]bool{d.AdminHost: true}
-	for i, t := range d.Boards {
+	for i := range d.Boards {
+		t := &d.Boards[i]
+		if t.WebHost != "" {
+			t.WebHosts = append(t.WebHosts, t.WebHost)
+			t.WebHost = ""
+		}
 		if !tenantID.MatchString(t.ID) || ids[t.ID] ||
 			t.Name == "" || !labelOK(t.Name, 48) || !labelOK(t.Subtitle, 48) ||
 			!labelOK(t.Tagline, 100) || !labelOK(t.Mark, 2) ||
-			t.Admin && d.AdminHost == "" || !t.Admin && t.WebHost == "" ||
-			t.WebHost != "" && (!validHost(t.WebHost) || hosts[t.WebHost]) {
+			t.Admin && d.AdminHost == "" || !t.Admin && len(t.WebHosts) == 0 {
 			return d, fmt.Errorf("invalid or conflicting board at position %d", i+1)
 		}
-		ids[t.ID], hosts[t.WebHost] = true, true
+		ids[t.ID] = true
+		for _, host := range t.WebHosts {
+			if !validHost(host) || hosts[host] {
+				return d, fmt.Errorf("invalid or duplicate web host for board %d", i+1)
+			}
+			hosts[host] = true
+		}
 	}
 	return d, nil
 }
@@ -106,7 +117,7 @@ func openTenants(config, root string, admin bool) (http.Handler, func(), error) 
 	routes := map[string]http.Handler{}
 	seen := map[string]bool{}
 	for i, t := range d.Boards {
-		if (admin && !t.Admin) || (!admin && t.WebHost == "") {
+		if (admin && !t.Admin) || (!admin && len(t.WebHosts) == 0) {
 			continue
 		}
 		var token string
@@ -135,7 +146,11 @@ func openTenants(config, root string, admin bool) (http.Handler, func(), error) 
 		if admin {
 			routes[t.endpoint()] = b.operatorHTTP(d.AdminHost, token)
 		} else {
-			routes[t.WebHost] = b.handler()
+			// All names share the same DB, search capacity and settings.
+			h := b.handler()
+			for _, host := range t.WebHosts {
+				routes[host] = h
+			}
 		}
 	}
 	if len(routes) == 0 {

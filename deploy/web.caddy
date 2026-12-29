@@ -1,0 +1,12 @@
+# Import inside each public site with the absolute path of the Web socket.
+# Pass the selected hostname without the port. Never send credentials to Web.
+log_skip
+reverse_proxy unix/{args[0]} {
+	header_up Host {host}
+	header_up -Authorization
+	header_up -Proxy-Authorization
+	header_up -Cookie
+	header_up -Forwarded
+	header_up -X-Forwarded-For
+	header_up -X-Real-IP
+}

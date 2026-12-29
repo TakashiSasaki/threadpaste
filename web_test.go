@@ -16,7 +16,11 @@ func do(t *testing.T, h http.Handler, method, path string, form url.Values, stat
 	req := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
 	if form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-		req.Header.Set("Origin", "http://example.com")
+		origin := "http://" + req.Host
+		if req.TLS != nil {
+			origin = "https://" + req.Host
+		}
+		req.Header.Set("Origin", origin)
 	}
 	res := httptest.NewRecorder()
 	h.ServeHTTP(res, req)

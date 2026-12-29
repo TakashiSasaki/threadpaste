@@ -1,0 +1,39 @@
+[Unit]
+Description=Threadpaste public boards for %i (Unix socket only)
+After=local-fs.target
+RequiresMountsFor=/home/%i/.config/threadpaste-web /home/%i/.local/state/threadpaste /home/%i/.local/share/threadpaste
+
+[Service]
+Type=exec
+User=%i
+UMask=0077
+RuntimeDirectory=threadpaste-web-%i
+RuntimeDirectoryMode=0750
+WorkingDirectory=%t/threadpaste-web-%i
+Environment=XDG_STATE_HOME=/home/%i/.local/state
+ExecStart=/home/%i/.local/share/threadpaste/current/threadpaste -boards /home/%i/.config/threadpaste-web/boards.json -socket %t/threadpaste-web-%i/web.sock
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectSystem=strict
+# Expose the board configuration, release and database, but no MCP tokens.
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/%i/.config/threadpaste-web /home/%i/.local/share/threadpaste/current
+BindPaths=/home/%i/.local/state/threadpaste/boards
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

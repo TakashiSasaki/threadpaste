@@ -82,7 +82,8 @@ async def main(binary):
         tokens = {key: secrets.token_hex(32) for key in ["alpha", "beta"]}
         config = {"admin_host": "admin.example", "boards": []}
         for key, token in tokens.items():
-            config["boards"].append({"id": key, "name": key, "web_host": key + ".example", "admin": True})
+            config["boards"].append({"id": key, "name": key, "admin": True,
+                                     "web_hosts": [key + ".example", key + ".mirror.example"]})
             with (root / (key + ".token")).open("x") as f:
                 os.fchmod(f.fileno(), 0o600)
                 f.write(token)
@@ -102,14 +103,15 @@ async def main(binary):
             with serve(binary, root, "mcp-socket") as op, serve(binary, root, "socket") as web:
                 await asyncio.gather(*(exercise(op, key, tok, first) for key, tok in tokens.items()))
                 async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=web), trust_env=False) as http:
-                    for board in tokens:
-                        res = await http.get("http://" + board + ".example/p/1")
-                        assert board + " の案内" in res.text and "★ 管理人" in res.text
-                        assert 'id="write"' not in res.text
-                        assert all(k not in res.text for k in tokens if k != board)
+                    for board in config["boards"]:
+                        for host in board["web_hosts"]:
+                            res = await http.get("http://" + host + "/p/1")
+                            assert board["name"] + " の案内" in res.text and "★ 管理人" in res.text
+                            assert 'id="write"' not in res.text
+                            assert all(k not in res.text for k in tokens if k != board["name"])
                     assert (await http.get("http://unknown.example/")).status_code == 404
                     assert (await http.post("http://alpha.example/bbs/alpha/mcp")).status_code == 404
-    print("Two boards, eight tools, separate tokens, web isolation and restart OK.")
+    print("Two boards, four hostnames, eight tools, separate tokens, web isolation and restart OK.")
 
 
 if __name__ == "__main__":

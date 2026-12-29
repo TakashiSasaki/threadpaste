@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -155,6 +156,14 @@ func TestTenantConfiguration(t *testing.T) {
 		`{"boards":[{"id":"a","name":"bbs","web_host":"one.example"},{"id":"a","name":"x","web_host":"two.example"}]}`,
 		`{"boards":[{"id":"a","name":"bbs","web_host":"one.example"},{"id":"b","name":"x","web_host":"one.example"}]}`,
 		`{"admin_host":"admin.example","boards":[{"id":"a","name":"bbs","web_host":"admin.example"}]}`,
+		`{"boards":[{"id":"a","name":"bbs","web_hosts":[]}]}`,
+		`{"boards":[{"id":"a","name":"bbs","web_hosts":["one.example",""]}]}`,
+		`{"boards":[{"id":"a","name":"bbs","web_hosts":["one.example","*.example"]}]}`,
+		`{"boards":[{"id":"a","name":"bbs","web_hosts":["one.example","one.example"]}]}`,
+		`{"boards":[{"id":"a","name":"bbs","web_host":"one.example","web_hosts":["one.example"]}]}`,
+		`{"boards":[{"id":"a","name":"bbs","web_hosts":["one.example","two.example"]},{"id":"b","name":"x","web_host":"two.example"}]}`,
+		`{"boards":[{"id":"a","name":"bbs","web_host":"one.example"},{"id":"b","name":"x","web_hosts":["two.example","one.example"]}]}`,
+		`{"admin_host":"admin.example","boards":[{"id":"a","name":"bbs","web_hosts":["one.example","admin.example"]}]}`,
 	} {
 		if err := os.WriteFile(config, []byte(bad), 0600); err != nil {
 			t.Fatal(err)
@@ -215,5 +224,55 @@ func TestBoardIdentitySurvivesRenaming(t *testing.T) {
 			b.Close()
 			t.Fatal("reassigned database")
 		}
+	}
+}
+
+func TestTenantHostAliases(t *testing.T) {
+	config, root, d := tenantsFixture(t)
+	alias := strings.Repeat("a", 56) + ".onion"
+	d.Boards[0].WebHost = ""
+	d.Boards[0].WebHosts = []string{"one.example", alias}
+	d.Boards[1].WebHosts = []string{"extra.example"}
+	writeFixture(t, config, d)
+	web := tenantsHandler(t, config, root, false)
+	admin := tenantsHandler(t, config, root, true)
+	const primary = "https://one.example"
+	alternate := "http://" + alias
+	post := url.Values{"key": {formKey(t, web, primary+"/new")}, "format": {"text"}, "body": {"共通の本文"}}
+	for _, base := range []string{primary, alternate} {
+		// A retry through another host must point to the same thread.
+		if loc := do(t, web, "POST", base+"/new", post, 303).Header().Get("Location"); loc != "/p/1" {
+			t.Fatalf("wrong redirect: %q", loc)
+		}
+	}
+	reply := url.Values{"key": {formKey(t, web, alternate+"/p/1")}, "body": {">>1\n共通のレス"}}
+	if loc := do(t, web, "POST", alternate+"/p/1/comments", reply, 303).Header().Get("Location"); loc != "/p/1#r2" {
+		t.Fatal(loc)
+	}
+	invoke(t, admin, "a", strings.Repeat("a", 64), "set_thread", arguments{"thread_id": 1, "locked": true}, false)
+	for _, base := range []string{primary, alternate} {
+		thread := do(t, web, "GET", base+"/p/1", nil, 200).Body.String()
+		mustContain(t, thread, "共通の本文", "共通のレス", "書き込み停止", `href="/p/1#r2"`)
+		search := do(t, web, "POST", base+"/search", url.Values{"q": {"共通のレス"}}, 200).Body.String()
+		mustContain(t, search, `href="/p/1#r2"`)
+		for _, host := range []string{"one.example", alias, "two.example", d.AdminHost} {
+			if strings.Contains(thread+search, host) {
+				t.Fatal("rendered a deployment hostname")
+			}
+		}
+		do(t, web, "POST", base+"/bbs/a/mcp", nil, 404)
+	}
+	for _, base := range []string{"https://two.example", "https://extra.example"} {
+		do(t, web, "GET", base+"/p/1", nil, 404)
+		mustContain(t, do(t, web, "GET", base+"/", nil, 200).Body.String(), "第二掲示板", "まだ投稿がありません")
+	}
+	// Aliases share board data, but browsers must still post to their own origin.
+	req := httptest.NewRequest("POST", primary+"/new", strings.NewReader(post.Encode()))
+	req.Header.Set("Origin", alternate)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	res := httptest.NewRecorder()
+	web.ServeHTTP(res, req)
+	if res.Code != 403 {
+		t.Fatalf("cross-origin submission returned %d", res.Code)
 	}
 }
