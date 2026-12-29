@@ -64,18 +64,6 @@ func (t tenant) brandRoutes(mux *http.ServeMux) {
 	if len(t.PWAHosts) == 0 {
 		return
 	}
-	manifest, _ := json.Marshal(map[string]any{
-		"id": "/", "start_url": "/", "scope": "/", "lang": "ja", "display": "standalone",
-		"name": t.Name, "short_name": t.Name, "description": strings.TrimSpace(t.Subtitle + " " + t.Tagline),
-		"background_color": "#f6f7f4", "theme_color": "#004c3a",
-		"icons": []map[string]string{
-			{"src": "/icon-192.png", "type": "image/png", "sizes": "192x192"},
-			{"src": "/icon-512.png", "type": "image/png", "sizes": "512x512"},
-			{"src": "/icon-maskable.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable"},
-		},
-		"related_applications":        []map[string]string{{"platform": "webapp", "url": "/manifest.webmanifest"}},
-		"prefer_related_applications": false,
-	})
 	for _, path := range []string{"/manifest.webmanifest", "/install.js", "/sw.js"} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 			if !t.installable(r.Host) {
@@ -84,7 +72,7 @@ func (t tenant) brandRoutes(mux *http.ServeMux) {
 			}
 			if path == "/manifest.webmanifest" {
 				w.Header().Set("Content-Type", "application/manifest+json")
-				_, _ = w.Write(manifest)
+				_, _ = w.Write(t.appManifest(strings.ToLower(r.Host)))
 				return
 			}
 			if path == "/sw.js" {
@@ -95,4 +83,23 @@ func (t tenant) brandRoutes(mux *http.ServeMux) {
 			_, _ = w.Write(js)
 		})
 	}
+}
+
+// Desktop browsers match the absolute web app ID when checking installation.
+// The host is an exact match from this board's HTTPS allowlist. A mirror
+// should never learn another configured origin from its own manifest.
+func (t tenant) appManifest(host string) []byte {
+	manifest, _ := json.Marshal(map[string]any{
+		"id": "/", "start_url": "/", "scope": "/", "lang": "ja", "display": "standalone",
+		"name": t.Name, "short_name": t.Name, "description": strings.TrimSpace(t.Subtitle + " " + t.Tagline),
+		"background_color": "#f6f7f4", "theme_color": "#004c3a",
+		"icons": []map[string]string{
+			{"src": "/icon-192.png", "type": "image/png", "sizes": "192x192"},
+			{"src": "/icon-512.png", "type": "image/png", "sizes": "512x512"},
+			{"src": "/icon-maskable.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable"},
+		},
+		"related_applications":        []map[string]string{{"platform": "webapp", "url": "/manifest.webmanifest", "id": "https://" + host + "/"}},
+		"prefer_related_applications": false,
+	})
+	return manifest
 }

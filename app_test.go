@@ -78,11 +78,23 @@ func TestBrandingAndAppScope(t *testing.T) {
 	var manifest struct {
 		Name, ID, Display, Scope string
 		Icons                    []struct{ Src, Sizes, Purpose string }
+		Related                  []struct{ ID, Platform, URL string } `json:"related_applications"`
 	}
 	res := do(t, h, "GET", home+"/manifest.webmanifest", nil, 200)
 	if err := json.Unmarshal(res.Body.Bytes(), &manifest); err != nil || manifest.Name != a.Name || manifest.ID != "/" ||
+		len(manifest.Related) != 1 || manifest.Related[0].ID != home+"/" || manifest.Related[0].URL != "/manifest.webmanifest" ||
 		manifest.Display != "standalone" || manifest.Scope != "/" || len(manifest.Icons) != 3 || manifest.Icons[2].Purpose != "maskable" {
 		t.Fatal("bad manifest", err)
+	}
+	a.PWAHosts = append(a.PWAHosts, "mirror.example")
+	writeFixture(t, conf, d)
+	h = tenantsHandler(t, conf, root, false)
+	for _, base := range []string{home, mirror} {
+		res := do(t, h, "GET", base+"/manifest.webmanifest", nil, 200)
+		if err := json.Unmarshal(res.Body.Bytes(), &manifest); err != nil || len(manifest.Related) != 1 ||
+			manifest.Related[0].ID != base+"/" || strings.Count(res.Body.String(), "https://") != 1 {
+			t.Fatal("cross-host PWA identity")
+		}
 	}
 }
 

@@ -40,12 +40,15 @@
       button.disabled = false;
     }
   });
-  if (navigator.getInstalledRelatedApps) {
+  function checkRelatedApps() {
+    if (confirmed || !navigator.getInstalledRelatedApps) return;
     navigator.getInstalledRelatedApps().then(apps => {
       if (apps.some(app => app.platform === "webapp" &&
           app.url === location.origin + "/manifest.webmanifest")) confirmInstall();
     }).catch(() => {});
   }
+  checkRelatedApps();
+  window.addEventListener("focus", checkRelatedApps);
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js", {updateViaCache: "none"}).catch(() => {});
   }
