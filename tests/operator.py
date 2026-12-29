@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 import httpx
-from mcp import ClientSession
+from mcp import ClientSession, McpError
 from mcp.client.streamable_http import streamable_http_client
 
 
@@ -76,11 +76,61 @@ async def exercise(sock, board, token, first):
                 assert denied.status_code == 401
 
 
+async def all_boards(sock):
+    url = "http://admin.example/mcp"
+    async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=sock), trust_env=False,
+                                 headers={"X-Threadpaste-Peer": "127.0.0.1"}) as http:
+        async with streamable_http_client(url, http_client=http) as (rx, tx, _):
+            async with ClientSession(rx, tx) as session:
+                assert (await session.initialize()).serverInfo.name == "threadpaste-admin"
+                tools = (await session.list_tools()).tools
+                assert len(tools) == 10
+                for tool in tools:
+                    required = tool.inputSchema.get("required", [])
+                    assert ("board_id" in required) == (tool.name not in ("list_boards", "search_all_boards"))
+
+                async def call(tool, **fields):
+                    resp = await session.call_tool(tool, fields)
+                    assert not resp.isError, (tool, resp.content)
+                    return resp.structuredContent
+
+                try:
+                    rejected = await session.call_tool("set_board", {"paused": True})
+                except McpError as e:
+                    assert e.error.code == -32602
+                else:
+                    assert rejected.isError
+
+                boards = (await call("list_boards"))["boards"]
+                assert [b["board_id"] for b in boards] == ["alpha", "beta"]
+                hits = await call("search_all_boards", query="返信", scope="comments")
+                assert hits["total"] == 2
+                assert {r["board_id"] for r in hits["results"]} == {"alpha", "beta"}
+                for hit in hits["results"]:
+                    board = hit["board_id"]
+                    entry = await call("read_entry", board_id=board, thread_id=hit["thread_id"], number=hit["number"])
+                    assert entry["body"] == ">>1\n" + board + " の返信"
+                    status = await call("board_status", board_id=board)
+                    assert not status["settings"]["paused"]
+                    assert (await call("search_posts", board_id=board, query="返信"))["total"] == 1
+                    assert len((await call("list_threads", board_id=board))["threads"]) == 1
+                    await call("set_board", board_id=board, notice=board + " の案内")
+                    await call("set_thread", board_id=board, thread_id=1, pinned=True)
+                    # Repeating a scoped request through /mcp must not publish a second copy.
+                    post = await call("post_as_admin", board_id=board, request_id="board-0001", body=board + " の記録")
+                    assert post["permalink"] == "/p/1#r1"
+                    reply = await call("reply_as_admin", board_id=board, thread_id=1, request_id="comment-0002",
+                                       body=">>1\n" + board + " の返信", sage=True)
+                    assert reply["permalink"] == "/p/1#r2"
+                for b in (await call("list_boards"))["boards"]:
+                    assert b["threads"] == b["replies"] == 1
+
+
 async def main(binary):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         tokens = {key: secrets.token_hex(32) for key in ["alpha", "beta"]}
-        config = {"admin_host": "admin.example", "boards": []}
+        config = {"admin_host": "admin.example", "admin_all": {"allow_loopback": True}, "boards": []}
         for key, token in tokens.items():
             config["boards"].append({"id": key, "name": key, "admin": True,
                                      "web_hosts": [key + ".example", key + ".mirror.example"]})
@@ -102,6 +152,7 @@ async def main(binary):
         for first in [True, False]:
             with serve(binary, root, "mcp-socket") as op, serve(binary, root, "socket") as web:
                 await asyncio.gather(*(exercise(op, key, tok, first) for key, tok in tokens.items()))
+                await all_boards(op)
                 async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=web), trust_env=False) as http:
                     for board in config["boards"]:
                         for host in board["web_hosts"]:
@@ -111,7 +162,7 @@ async def main(binary):
                             assert all(k not in res.text for k in tokens if k != board["name"])
                     assert (await http.get("http://unknown.example/")).status_code == 404
                     assert (await http.post("http://alpha.example/bbs/alpha/mcp")).status_code == 404
-    print("Two boards, four hostnames, eight tools, separate tokens, web isolation and restart OK.")
+    print("Two boards, four hostnames, ten shared and eight scoped tools, separate tokens, web isolation and restart OK.")
 
 
 if __name__ == "__main__":

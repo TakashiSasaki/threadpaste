@@ -64,16 +64,30 @@ func readToken(path string) (string, error) {
 // Public pages and operator RPC never share a listener. Only the owner's
 // reverse proxy can reach this private Unix socket. It enforces the source ACL.
 func (b *board) operatorHTTP(host, token string) http.Handler {
-	s := b.operatorServer()
-	backend := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	expected := []byte("Bearer " + token)
+	return operatorHTTP(host, b.tenant.endpoint(), b.operatorServer(), func(w http.ResponseWriter, r *http.Request) bool {
+		auth := r.Header.Values("Authorization")
+		if !secretPattern.MatchString(token) || len(auth) != 1 || subtle.ConstantTimeCompare([]byte(auth[0]), expected) != 1 {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="threadpaste-admin"`)
+			http.Error(w, "Unauthorized", 401)
+			return false
+		}
+		return true
+	})
+}
+
+func operatorHTTP(host, path string, s *mcp.Server, authorize func(http.ResponseWriter, *http.Request) bool) http.Handler {
+	backend := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Cache-Control", "no-store, no-transform")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Robots-Tag", "noindex, nofollow")
-		if host == "" || !strings.EqualFold(r.Host, host) || r.URL.RequestURI() != b.tenant.endpoint() || len(r.Header.Values("Origin")) != 0 {
+		if host == "" || !strings.EqualFold(r.Host, host) || r.URL.RequestURI() != path || len(r.Header.Values("Origin")) != 0 {
 			http.Error(w, "Forbidden", 403)
+			return
+		}
+		if !authorize(w, r) {
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -81,14 +95,9 @@ func (b *board) operatorHTTP(host, token string) http.Handler {
 			http.Error(w, "Method not allowed", 405)
 			return
 		}
-		auth := r.Header.Values("Authorization")
-		if !secretPattern.MatchString(token) || len(auth) != 1 || subtle.ConstantTimeCompare([]byte(auth[0]), expected) != 1 {
-			h.Set("WWW-Authenticate", `Bearer realm="threadpaste-admin"`)
-			http.Error(w, "Unauthorized", 401)
-			return
-		}
 		r.Header.Del("Authorization")
 		r.Header.Del("Cookie")
+		r.Header.Del("X-Threadpaste-Peer")
 		r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 		backend.ServeHTTP(&privateResponse{ResponseWriter: w}, r)
 	})

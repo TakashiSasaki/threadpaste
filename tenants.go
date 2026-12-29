@@ -19,8 +19,9 @@ import (
 // The operator keeps the routing table outside the repository and the DBs.
 // A public hostname is optional. An omitted hostname never enables a board.
 type directory struct {
-	AdminHost string   `json:"admin_host"`
-	Boards    []tenant `json:"boards"`
+	AdminHost string     `json:"admin_host"`
+	AdminAll  *allAccess `json:"admin_all,omitempty"`
+	Boards    []tenant   `json:"boards"`
 }
 
 type tenant struct {
@@ -74,6 +75,9 @@ func loadDirectory(path string) (directory, error) {
 	if d.AdminHost != "" && !validHost(d.AdminHost) {
 		return d, errors.New("invalid admin host")
 	}
+	if d.AdminAll != nil && (d.AdminHost == "" || !d.AdminAll.valid()) {
+		return d, errors.New("admin_all needs an admin host and explicit loopback or OAuth access")
+	}
 	ids := map[string]bool{}
 	hosts := map[string]bool{d.AdminHost: true}
 	for i := range d.Boards {
@@ -85,7 +89,7 @@ func loadDirectory(path string) (directory, error) {
 		if !tenantID.MatchString(t.ID) || ids[t.ID] ||
 			t.Name == "" || !labelOK(t.Name, 48) || !labelOK(t.Subtitle, 48) ||
 			!labelOK(t.Tagline, 100) || !labelOK(t.Mark, 2) ||
-			t.Admin && d.AdminHost == "" || !t.Admin && len(t.WebHosts) == 0 {
+			t.Admin && d.AdminHost == "" || !t.Admin && d.AdminAll == nil && len(t.WebHosts) == 0 {
 			return d, fmt.Errorf("invalid or conflicting board at position %d", i+1)
 		}
 		ids[t.ID] = true
@@ -126,17 +130,17 @@ func openTenants(config, root string, admin bool) (http.Handler, func(), error) 
 	routes := map[string]http.Handler{}
 	seen := map[string]bool{}
 	for i, t := range d.Boards {
-		if (admin && !t.Admin) || (!admin && len(t.WebHosts) == 0) {
+		if (admin && !t.Admin && d.AdminAll == nil) || (!admin && len(t.WebHosts) == 0) {
 			continue
 		}
 		var token string
-		if admin {
+		if admin && t.Admin {
 			token, err = readToken(filepath.Join(filepath.Dir(config), t.ID+".token"))
 			if err != nil || seen[token] {
 				return nil, nil, fmt.Errorf("board %d needs a unique owner-only token (0600, 64 lowercase hex characters)", i+1)
 			}
 			seen[token] = true
-		} else if t.SVGIcon {
+		} else if !admin && t.SVGIcon {
 			if err = t.loadIcons(filepath.Dir(config)); err != nil {
 				return nil, nil, fmt.Errorf("board %d: %w", i+1, err)
 			}
@@ -157,7 +161,9 @@ func openTenants(config, root string, admin bool) (http.Handler, func(), error) 
 		}
 		opened = append(opened, b)
 		if admin {
-			routes[t.endpoint()] = b.operatorHTTP(d.AdminHost, token)
+			if t.Admin {
+				routes[t.endpoint()] = b.operatorHTTP(d.AdminHost, token)
+			}
 		} else {
 			// All names share the same DB, search capacity and settings.
 			h := b.handler()
@@ -165,6 +171,9 @@ func openTenants(config, root string, admin bool) (http.Handler, func(), error) 
 				routes[host] = h
 			}
 		}
+	}
+	if admin && d.AdminAll != nil {
+		d.AdminAll.mount(routes, d.AdminHost, opened)
 	}
 	if len(routes) == 0 {
 		return nil, nil, errors.New("no board enabled for this listener")

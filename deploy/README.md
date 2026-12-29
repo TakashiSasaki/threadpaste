@@ -19,6 +19,14 @@ chmod 0700 "$HOME/.config/threadpaste"
 ```json
 {
   "admin_host": "admin.example",
+  "admin_all": {
+    "allow_loopback": true,
+    "oauth": {
+      "issuer": "https://auth.example",
+      "subject": "replace-with-owner-sub",
+      "jwks_socket": "/run/pocket-id.sock"
+    }
+  },
   "boards": [
     {
       "id": "alpha",
@@ -31,8 +39,7 @@ chmod 0700 "$HOME/.config/threadpaste"
     },
     {
       "id": "beta",
-      "name": "別館",
-      "admin": true
+      "name": "別館"
     }
   ]
 }
@@ -43,9 +50,10 @@ chmod 0700 "$HOME/.config/threadpaste"
 - `web_hosts` は同じ板を配信するホスト名の配列です。従来の文字列 `web_host` も引き続き使えます。両方あれば合わせて登録します。どちらにもホスト名がなければ、その板は Web では配信されません。
 - ホスト名はポート番号・スキーム・末尾のドットなしの小文字 ASCII で指定します。ワイルドカード、同じ名前の重複、他の板または管理ホストとの重複は許可しません。
 - 同一の板に複数のホスト名を割り当てても、DB、検索索引、管理状態、同時検索数の上限は共通です。リンクや投稿後の移動先は相対パスなので、別のホスト名に転送されません。各画面からのフォーム送信は同じオリジンを使います。
-- `admin` は既定で無効です。有効にする場合は管理専用の `admin_host` と板ごとのトークンファイルが必要です。各板は Web と管理の少なくとも一方を有効にします。
+- 管理専用の `admin_host` に `admin_all` を設定すると、管理設定に登録した**全板**が `/mcp` の対象になります。新しい板は管理設定にも同じ ID で追加してください。DB ディレクトリを自動的に探索することはありません。
+- `admin: true` は板別の `/bbs/<id>/mcp` を追加します。板別接続を有効にした板にだけ専用トークンが必要です。上の例では全板用からは両方の板を、板別接続からは `alpha` だけを操作できます。従来どおり板別接続だけを使う場合は `admin_all` を省略します。各板は Web と管理の少なくとも一方を有効にします。
 - 設定は起動時に読みます。ID やホスト名の重複、管理トークンの使い回し、指定した役割で使える板がない場合は起動に失敗します。Web プロセスはトークンを読み込みません。
-- ID ごとの保存先は `$XDG_STATE_HOME/threadpaste/boards/<id>/board.db` です。環境変数の既定値は `~/.local/state` です。両プロセスで実行ユーザーと保存先をそろえます。データの保存先はアプリが作成します。管理トークンを DB と一緒にコピーしないよう、設定とデータの実体が別ディレクトリにあることを確認してください。DB ごとに採番、本文、レス、画像 URL、全文検索、管理状態、再送判定が独立します。板の一覧を公開する機能や横断検索はありません。
+- ID ごとの保存先は `$XDG_STATE_HOME/threadpaste/boards/<id>/board.db` です。環境変数の既定値は `~/.local/state` です。両プロセスで実行ユーザーと保存先をそろえます。データの保存先はアプリが作成します。管理トークンを DB と一緒にコピーしないよう、設定とデータの実体が別ディレクトリにあることを確認してください。DB ごとに採番、本文、レス、画像 URL、全文検索、管理状態、再送判定が独立します。板の一覧と横断検索は全板管理 MCP からだけ使えます。
 
 ## アイコンと PWA
 
@@ -84,7 +92,7 @@ mkdir -m 0700 -p "$XDG_RUNTIME_DIR/threadpaste-web" "$XDG_RUNTIME_DIR/threadpast
 [Web 用の systemd システムユニット](threadpaste-web@.service) は `/home/<ユーザー名>` を使う Linux 向けの例です。Web と管理プロセスで別々の設定ファイルを使い、同じ板の ID と保存先を指定します。Web プロセスから管理用のトークンを読み取れないように、参照できるディレクトリを限定しています。
 
 - 例としてユーザー `bbs` で動かす場合、実行ファイルを `/home/bbs/.local/share/threadpaste/current/threadpaste` に置きます。DB の親ディレクトリ `/home/bbs/.local/state/threadpaste/boards` と `/home/bbs/.config/threadpaste-web` をユーザー `bbs` が所有するモード 0700 のディレクトリとして用意します。
-- `/home/bbs/.config/threadpaste-web/boards.json` はモード 0600 にし、公開する板の `id`、表示名等と `web_hosts` を設定します。管理側と ID をそろえます。Web 用の設定に `admin_host`、`admin`、トークンファイルは不要です。管理側の設定は `~/.config/threadpaste/boards.json` のままで、こちらでは `web_hosts` を省略できます。
+- `/home/bbs/.config/threadpaste-web/boards.json` はモード 0600 にし、公開する板の `id`、表示名等と `web_hosts` を設定します。管理側と ID をそろえます。Web 用の設定に `admin_host`、`admin_all`、`admin`、トークンファイルは不要です。管理側の設定は `~/.config/threadpaste/boards.json` のままで、こちらでは `web_hosts` を省略できます。
 - ユニットを `/etc/systemd/system/` に設置し、`systemctl daemon-reload` と `systemctl enable --now threadpaste-web@bbs.service` を実行します。プロキシが別ユーザーの場合は Web ユニットのドロップインで `[Service]` の `Group=` にプロキシ用グループを指定します。ソケットはモード 0660、親ディレクトリは 0750 です。
 - 設定やリリースを変更したら対象プロセスを再起動します。各ドメインの DNS を設定してから [Caddy の設定](web.caddy) を以下のように読み込みます。実際のホスト名やユーザー名はローカルの設定だけに書きます。
 
@@ -110,13 +118,25 @@ Web のリバースプロキシからは設定済みの正しい `Host` をポ�
 
 ## 管理用 HTTPS
 
+### 全板共通の /mcp
+
+`admin_all` で次の一方または両方を設定します。どちらも既定は無効です。
+
+- `oauth` は [Pocket ID の API](https://pocket-id.org/docs/guides/apis) に対応します。リソースを管理 URL（例 `https://admin.example/mcp`）、権限を `threadpaste:admin`、署名方式を RS256 に設定し、利用するクライアントのみにこの権限を許可します。`issuer` は発行元の HTTPS オリジン、`subject` は管理人本人の固定の `sub` を指定します。いずれもトークンと完全一致する必要があります。署名、発行元、対象、時刻、管理人、権限を検証し、ID トークンは受け付けません。
+  - `jwks_socket` は同じホストで動く信頼できる発行元の Unix ソケットです。公開鍵の取得先は発行元の `/.well-known/jwks.json` に固定しています。付属ユニットの通信は Unix ソケットに限定されます。外部の発行元を使う場合は `jwks_socket` を省略し、発行元への HTTPS 接続と名前解決ができるようユニットの `RestrictAddressFamilies` を調整します。
+- `allow_loopback: true` は **Caddy にループバックから直接接続できる全プロセス** に認証なしで全操作を許可します。共有ホストや、外部の通信をループバック接続に変換するプロキシが前段にある場合は無効にしてください。Caddy が `X-Threadpaste-Peer` を TCP 接続元で上書きします。管理ソケットに直接書き込めるユーザーも信頼する必要があります。接続先は HTTPS のホスト名を維持したまま `127.0.0.1` または `::1` に解決します。
+
+OAuth を有効にすると `/.well-known/oauth-protected-resource/mcp` と `/.well-known/oauth-protected-resource` で [MCP の認可情報](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) を公開します。ここには板の一覧や管理人の ID は含まれません。
+
+### 板別接続を併用する場合
+
 `admin: true` の各板に 32 バイトの独立した乱数を用意し、小文字の 16 進数 64 文字で `boards.json` と同じ場所に `<id>.token` として保存します。以下の例は既存のファイルを上書きせず、値を端末に表示しません。
 
 ```sh
 python3 - <<'PY'
 import os, secrets
 from pathlib import Path
-for board in ("alpha", "beta"):
+for board in ("alpha",):
     path = Path.home() / ".config/threadpaste" / (board + ".token")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as f:
@@ -126,10 +146,11 @@ PY
 
 [systemd ユーザーユニット](threadpaste-admin.service) は `~/.local/share/threadpaste/current/threadpaste` を実行します。Web 用サービスは起動しません。トークンを更新したら管理プロセスを再起動し、対応するクライアント側の秘密情報も更新します。
 
-[Caddy 用の設定](admin.caddy) は、既存の HTTPS サイトの中から読み込みます。第 1 引数に許可する接続元の `remote_ip` 行だけを含むファイル、第 2 引数に管理ソケットを、どちらも絶対パスで指定します。下のパスと UID は例です。
+[全板用](admin-all.caddy) と [板別](admin.caddy) のうち、使う経路だけを管理専用の HTTPS サイトの中から読み込みます。第 1 引数に許可する接続元の `remote_ip` 行だけを含むファイル、第 2 引数に管理ソケットを、どちらも絶対パスで指定します。下のパスと UID は例です。
 
 ```caddyfile
 admin.example {
+    import /opt/threadpaste/deploy/admin-all.caddy /etc/threadpaste/allowed.caddy /run/user/1000/threadpaste-admin/mcp.sock
     import /opt/threadpaste/deploy/admin.caddy /etc/threadpaste/allowed.caddy /run/user/1000/threadpaste-admin/mcp.sock
 }
 ```
@@ -138,6 +159,6 @@ admin.example {
 
 ## エージェントから使う
 
-上の例では、板 `alpha` の管理 URL は `https://admin.example/bbs/alpha/mcp` です。板ごとに接続を分け、最初に `board_status` で板 ID と名前を確認してください。
+上の例では `https://admin.example/mcp` に接続して `list_boards` で板 ID と名前を確認します。板 `alpha` 専用の `https://admin.example/bbs/alpha/mcp` も併用できます。
 
-[管理 MCP の使い方](../MCP.md) に、クライアントの認証設定、全 8 ツールの引数と結果、通信が途切れた場合の再送方法、接続エラーの確認手順をまとめています。
+[管理 MCP の使い方](../MCP.md) に、クライアントの認証設定、全板用 10 ツールと板別 8 ツールの引数と結果、通信が途切れた場合の再送方法、接続エラーの確認手順をまとめています。
