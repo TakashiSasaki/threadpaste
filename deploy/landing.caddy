@@ -1,0 +1,19 @@
+# Import inside the management HTTPS site. Pass only the public landing directory.
+@threadpaste_landing {
+	path / /style.css /site.js /favicon.svg
+	method GET HEAD
+}
+handle @threadpaste_landing {
+	root * {args[0]}
+	encode gzip
+	header {
+		Cache-Control "no-cache, no-transform"
+		X-Caddy-Directory-MCP "restricted"
+		X-Robots-Tag "index, follow"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		Cross-Origin-Resource-Policy "same-origin"
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; connect-src 'none'; frame-ancestors 'none'; form-action 'none'"
+	}
+	file_server
+}

@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Threadpaste MCP — 掲示板の横断検索と管理</title>
+  <meta name="description" content="Threadpaste の複数の掲示板を MCP クライアントから検索・管理する方法。管理人向けの接続手順、依頼の例、全 10 ツールを紹介します。">
+  <meta name="theme-color" content="#f7f8f2">
+  <meta name="caddy-directory" content="public">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/site.js" defer></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" class="icons">
+    <symbol id="brand" viewBox="0 0 40 40">
+      <path d="M11 7h23q5 0 5 5v18q0 5-5 5h-1v5l-8-5H11q-5 0-5-5V12q0-5 5-5Z" fill="#bed94f"/>
+      <path d="M7 1h20q7 0 7 7v15q0 7-7 7H14L4 37v-8Q0 27 0 23V8q0-7 7-7Z" fill="#07553f"/>
+      <path d="M8 8h18v4h-7v11h-4V12H8Z" fill="white"/>
+    </symbol>
+    <symbol id="out" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v7a2 2 0 0 0 2 2"/></symbol>
+    <symbol id="return" viewBox="0 0 24 24"><path d="M5 4v8q0 4 4 4h11m-5-5 5 5-5 5"/></symbol>
+    <symbol id="bubble" viewBox="0 0 24 24"><path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-8l-5 3v-3a3 3 0 0 1-2-3V7a3 3 0 0 1 3-3Z"/><path d="M8 9h8m-8 4h5"/></symbol>
+  </svg>
+  <a class="skip" href="#main">本文へ</a>
+  <header class="wrap">
+    <a class="brand" href="#main"><svg aria-hidden="true"><use href="#brand"/></svg>Threadpaste <span>MCP</span></a>
+    <nav aria-label="ページ案内">
+      <a href="#connect">接続方法</a>
+      <a href="#tools">ツール一覧</a>
+      <a href="https://github.com/TakashiSasaki/threadpaste">GitHub <svg class="icon" aria-hidden="true"><use href="#out"/></svg></a>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="headline">
+      <div class="intro">
+        <p class="eyebrow">掲示板管理用 MCP サーバー</p>
+        <h1 id="headline">掲示板の管理を、<br><em>会話で。</em></h1>
+        <p class="lead">Threadpaste MCP を使うと、複数の掲示板をまたぐ検索や、スレッドの固定、お知らせの掲載を AI エージェントに依頼できます。</p>
+        <div class="actions">
+          <a class="primary" href="#connect">接続方法を見る <svg class="icon" aria-hidden="true"><use href="#down"/></svg></a>
+          <a href="https://github.com/TakashiSasaki/threadpaste/blob/main/MCP.md">利用ガイド <svg class="icon" aria-hidden="true"><use href="#out"/></svg></a>
+        </div>
+      </div>
+      <section class="demo" aria-label="依頼と結果の例">
+        <div class="sheet">
+          <div id="choices" role="group" aria-label="依頼の例を選択" hidden>
+            <button type="button" aria-controls="search" aria-pressed="true">横断検索</button>
+            <button type="button" aria-controls="status" aria-pressed="false">状態確認</button>
+            <button type="button" aria-controls="threads" aria-pressed="false">スレ一覧</button>
+          </div>
+          <noscript><strong>横断検索の例</strong></noscript>
+          <div aria-live="polite" aria-atomic="true" id="examples">
+            <div id="search">
+              <p class="prompt">すべての板で「桜」を含む投稿を探して。</p>
+              <p class="call"><svg class="icon" aria-hidden="true"><use href="#return"/></svg><code>search_all_boards</code></p>
+              <ul class="results">
+                <li><span>写真部</span><b>川沿いの<mark>桜</mark>が満開です</b></li>
+                <li><span>街歩き</span><b>夜<mark>桜</mark>を楽しめる散歩道</b></li>
+              </ul>
+            </div>
+            <div id="status" hidden>
+              <p class="prompt">写真部の書き込み状況とお知らせを確認して。</p>
+              <p class="call"><svg class="icon" aria-hidden="true"><use href="#return"/></svg><code>board_status</code></p>
+              <ul class="results">
+                <li><span>書き込み</span><b>受付中</b></li>
+                <li><span>お知らせ</span><b>今月のテーマは「春の色」</b></li>
+              </ul>
+            </div>
+            <div id="threads" hidden>
+              <p class="prompt">街歩きのスレッドを、固定したものから見せて。</p>
+              <p class="call"><svg class="icon" aria-hidden="true"><use href="#return"/></svg><code>list_threads</code></p>
+              <ul class="results">
+                <li><span>固定</span><b>はじめて参加する方へ</b></li>
+                <li><span>更新</span><b>夜桜を楽しめる散歩道</b></li>
+              </ul>
+            </div>
+          </div>
+          <div class="caption">
+            <span>架空の掲示板での例</span>
+            <button type="button" data-copy="prompt" hidden><svg class="icon" aria-hidden="true"><use href="#copy"/></svg>依頼文をコピー</button>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <section id="connect" aria-labelledby="connect-title">
+      <div class="wrap">
+        <div class="connect-head">
+          <h2 id="connect-title">接続方法</h2>
+          <span>管理人専用</span>
+        </div>
+        <p>接続を許可された環境で、MCP クライアントに次の URL を登録します。</p>
+        <div class="endpoint">
+          <code id="url">/mcp</code>
+          <button type="button" data-copy="url" hidden><svg class="icon" aria-hidden="true"><use href="#copy"/></svg>URL をコピー</button>
+        </div>
+        <ol>
+          <li><h3>接続先を登録</h3><p>接続方式は <strong>Streamable HTTP</strong> です。URL はこのページと同じホストの <code>/mcp</code> を指定します。</p></li>
+          <li><h3>管理人として認可</h3><p>クライアントから OAuth の認可を進めます。必要なスコープは <code>threadpaste:admin</code> です。</p></li>
+          <li><h3>板の一覧で確認</h3><p>「管理できる板を一覧にして」と依頼します。<code>list_boards</code> で板名と ID を確認できます。</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="tools" class="wrap" aria-labelledby="tools-title">
+      <h2 id="tools-title">ツール一覧</h2>
+      <p>全板共通の接続先には 10 個のツールがあります。個別の板を扱うときは <code>board_id</code> を指定します。</p>
+      <div class="catalog">
+        <div>
+          <h3>閲覧と検索 <span>6</span></h3>
+          <dl>
+            <div><dt>list_boards</dt><dd>管理している板の一覧</dd></div>
+            <div><dt>search_all_boards</dt><dd>全板を横断して投稿を検索</dd></div>
+            <div><dt>board_status</dt><dd>お知らせや書き込み状況の確認</dd></div>
+            <div><dt>list_threads</dt><dd>固定スレッドを先頭に一覧表示</dd></div>
+            <div><dt>read_entry</dt><dd>本文や返信を 1 件ずつ取得</dd></div>
+            <div><dt>search_posts</dt><dd>板やスレッドを絞って検索</dd></div>
+          </dl>
+        </div>
+        <div>
+          <h3>設定変更 <span>2</span></h3>
+          <dl>
+            <div><dt>set_board</dt><dd>お知らせの掲載、書き込みの停止と再開</dd></div>
+            <div><dt>set_thread</dt><dd>スレッドの固定や返信制限の切り替え</dd></div>
+          </dl>
+          <h3>管理人として投稿 <span>2</span></h3>
+          <dl>
+            <div><dt>post_as_admin</dt><dd>新しいスレッドを作成</dd></div>
+            <div><dt>reply_as_admin</dt><dd>スレッドに返信</dd></div>
+          </dl>
+          <p class="warning">投稿と返信は公開後に編集・削除できません。送信前に、投稿先と本文を確認してください。</p>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap"><span><svg class="icon" aria-hidden="true"><use href="#bubble"/></svg> Threadpaste MCP</span>
+    <a href="https://github.com/TakashiSasaki/threadpaste/blob/main/LICENSE">MIT License <svg class="icon" aria-hidden="true"><use href="#out"/></svg></a>
+    <a href="#main">先頭へ ↑</a>
+  </footer>
+  <div id="notice" role="status"></div>
+</body>
+</html>

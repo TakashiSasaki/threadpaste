@@ -157,6 +157,26 @@ admin.example {
 
 接続元リストを省略せず、実際に接続を許可するアドレスだけを設定します。ローカル試験用の例は `remote_ip 127.0.0.1 ::1` です。プロキシは接続元と `Origin` を検査し、管理リクエストをアクセスログから除外します。別のゲートウェイを前段に置くと接続元が変わるため、その構成で許可範囲を確認してください。クエリやパスに認証情報は含めません。
 
+## 管理 MCP の案内ページ
+
+全板用の `/mcp` を OAuth で運用する場合は、同じ管理ホストの `/` に[案内ページ](../landing/index.html)を公開できます。公開するファイルは [landing/](../landing/) の 4 点です。掲示板の画面を配信する `web/` や管理設定とは別の場所に配置します。例は架空のデータで動き、管理 MCP を呼び出しません。
+
+検証済みのコミットから `landing/` と [landing.caddy](landing.caddy) を取り出し、管理ホストの既存の制限を保ったまま、最後の `handle` の前に案内ページ用の `import` を追加してください。以下は全板用だけを有効にした例です。板別の管理経路も使っている場合は、その `import` も残します。
+
+```caddyfile
+admin.example {
+    import /opt/threadpaste/deploy/admin-all.caddy /etc/threadpaste/allowed.caddy /run/user/1000/threadpaste-admin/mcp.sock
+    import /opt/threadpaste-site/current/deploy/landing.caddy /opt/threadpaste-site/current/landing
+    handle {
+        respond 404
+    }
+}
+```
+
+ページは表示中のホスト名から接続先を組み立てます。JavaScript が無効な場合は相対パスを表示します。案内用の GET と HEAD に限り検索エンジンへの掲載を許可します。自動照合方式の [Caddy Directory](https://github.com/TakashiSasaki/caddy-directory) では、静的ファイル用の `X-Caddy-Directory-MCP: restricted` と HTML の公開マーカーにより、案内ページと `/mcp` を「接続制限」付きで検出できます。掲載を望まない場合は HTML の `caddy-directory` を `private` に変更してから配布してください。
+
+Python の Playwright と Chromium がある環境で、リポジトリ直下から `python3 -IB tests/landing.py` を実行すると、外部サイトにアクセスせずに表示とコピー操作を確認できます。Chromium の実行ファイルを指定する場合は環境変数 `CHROMIUM` を使います。
+
 ## エージェントから使う
 
 上の例では `https://admin.example/mcp` に接続して `list_boards` で板 ID と名前を確認します。板 `alpha` 専用の `https://admin.example/bbs/alpha/mcp` も併用できます。
