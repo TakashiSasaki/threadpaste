@@ -3,7 +3,7 @@
   <a class="back" href="/">← 投稿一覧</a>
   <div class="jump">
     <a href="/search?thread={{.Post.ID}}">スレ内検索</a>
-    <a href="#write">{{template "bubble"}} 書き込む</a>
+{{if not $.Closed}}    <a href="#write">{{template "bubble"}} 書き込む</a>{{end}}
   </div>
 </div>
 <form id="show-image" method="post"></form>
@@ -11,11 +11,12 @@
   <header>
     <h1>{{.Post.Title}}</h1>
     <div class="meta">
-      <a class="num" href="/p/{{.Post.ID}}#r1">1</a><span class="name">名無しさん</span>
+      <a class="num" href="/p/{{.Post.ID}}#r1">1</a>{{if .Post.Admin}}{{template "staff"}}{{else}}<span class="name">名無しさん</span>{{end}}
+      {{if .Post.Pinned}}<span class="pin">固定</span>{{end}}
       <time datetime="{{datetime .Post.Created}}">{{date .Post.Created}}</time>
       <span class="kind {{.Post.Format}}">{{kind .Post.Format}}</span>
       <a class="raw" href="/p/{{.Post.ID}}/raw">原文</a>
-      <a class="respond" href="/p/{{.Post.ID}}?page={{.Page}}&amp;to=1#write" aria-label="1番に返信"><span aria-hidden="true">↩</span> 返信</a>
+{{if not $.Closed}}      <a class="respond" href="/p/{{.Post.ID}}?page={{.Page}}&amp;to=1#write" aria-label="1番に返信"><span aria-hidden="true">↩</span> 返信</a>{{end}}
     </div>
   </header>
   {{if eq .Post.Format "markdown"}}<div class="prose">{{.Pictures.Markdown .Post.Body}}</div>
@@ -37,10 +38,10 @@
     <article class="reply" id="r{{.Number}}" aria-label="コメント{{.Number}}">
       <header class="meta">
         <a class="num" href="{{link $.Post.ID .Number}}">{{.Number}}</a>
-        <span class="name">{{if .Name}}{{.Name}}{{else}}名無しさん{{end}}</span>
+        {{if .Admin}}{{template "staff"}}{{else}}<bdi class="name">{{if .Name}}{{.Name}}{{else}}名無しさん{{end}}</bdi>{{end}}
         {{if .Sage}}<small class="sage">sage</small>{{end}}
         <time datetime="{{datetime .Created}}">{{date .Created}}</time>
-        <a class="respond" href="/p/{{$.Post.ID}}?page={{$.Page}}&amp;to={{.Number}}#write" aria-label="{{.Number}}番に返信"><span aria-hidden="true">↩</span> 返信</a>
+{{if not $.Closed}}        <a class="respond" href="/p/{{$.Post.ID}}?page={{$.Page}}&amp;to={{.Number}}#write" aria-label="{{.Number}}番に返信"><span aria-hidden="true">↩</span> 返信</a>{{end}}
       </header>
       <div class="plain">{{template "fragments" ($.Pictures.Split .)}}</div>
       {{with $.Pictures.Attached .Number .Image}}{{template "picture" .}}{{end}}
@@ -49,9 +50,11 @@
   </div>
   {{template "pages" .}}
   {{else}}
-    <p class="first">まだレスはありません。今なら 2 ゲット。</p>
+    <p class="first">まだレスはありません。{{if not .Closed}}今なら 2 ゲット。{{end}}</p>
   {{end}}
 </section>
+{{if and .Post.Locked (not .Settings.Paused)}}<p class="memo" id="closed">このスレは書き込みを停止しています。</p>{{end}}
+{{if or (not .Closed) .Error}}
 <section id="write" aria-labelledby="write-title">
   <h2 id="write-title">レスを書き込む</h2>
   <form class="paper form" method="post" action="/p/{{.Post.ID}}/comments?page={{.Page}}#write" autocomplete="off">
@@ -71,8 +74,9 @@
     {{template "imageField" .Draft.Image}}
     <noscript><span class="field-hint">「返信」や画像の表示でページが再読み込みされます。書きかけのときは &gt;&gt;2 のように直接番号を入力してください。</span></noscript>
     <span id="reply-hint" class="field-hint" role="status"></span>
-    <div class="submit">{{template "notice"}}<button class="action" type="submit">書き込む</button></div>
+    <div class="submit">{{template "notice"}}<button class="action" type="submit" {{if .Closed}}disabled{{end}}>書き込む</button></div>
   </form>
 </section>
+{{end}}
 {{with .Nonce}}<script nonce="{{.}}" src="/thread.js"></script>{{end}}
 {{end}}

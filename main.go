@@ -75,6 +75,8 @@ func run() error {
 	dbPath := flag.String("db", defaultDB(), "SQLite path")
 	address := flag.String("listen", "127.0.0.1:18787", "loopback address")
 	socket := flag.String("socket", "", "Unix socket path instead of TCP")
+	adminSocket := flag.String("mcp-socket", "", "private Unix socket for the admin MCP server only")
+	config := flag.String("boards", "", "private JSON configuration for one or more boards")
 	showVersion := flag.Bool("version", false, "print build revision")
 	flag.Parse()
 	if *showVersion {
@@ -87,21 +89,52 @@ func run() error {
 	if *dbPath == "" {
 		return errors.New("set -db or provide HOME or XDG_STATE_HOME")
 	}
-	if err := os.MkdirAll(filepath.Dir(*dbPath), 0700); err != nil {
-		return err
+	explicit := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+	operator := explicit["mcp-socket"]
+	if explicit["boards"] && (*config == "" || explicit["db"]) {
+		return errors.New("use -boards with a configuration file and without -db")
 	}
-	b, err := openBoard(*dbPath)
-	if err != nil {
-		return err
+	role := "web"
+	if operator {
+		if explicit["listen"] || explicit["socket"] || *config == "" || !privateDirectory(filepath.Dir(*adminSocket)) {
+			return errors.New("admin mode requires -boards and -mcp-socket in a private 0700 directory, without web listener flags")
+		}
+		*socket = *adminSocket
+		role = "admin MCP"
 	}
-	defer b.Close()
+	var handler http.Handler
+	if *config != "" {
+		root := filepath.Join(filepath.Dir(*dbPath), "boards")
+		h, closeAll, err := openTenants(*config, root, operator)
+		if err != nil {
+			return err
+		}
+		defer closeAll()
+		handler = h
+	} else {
+		if err := os.MkdirAll(filepath.Dir(*dbPath), 0700); err != nil {
+			return err
+		}
+		b, err := openBoard(*dbPath)
+		if err != nil {
+			return err
+		}
+		defer b.Close()
+		handler = b.handler()
+	}
 	l, err := listen(*address, *socket)
 	if err != nil {
 		return err
 	}
 	defer l.Close()
+	if operator {
+		if err := os.Chmod(*socket, 0600); err != nil {
+			return err
+		}
+	}
 	srv := &http.Server{
-		Handler:           b.handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 8 * time.Second,
 		ReadTimeout:       45 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -114,7 +147,7 @@ func run() error {
 	defer stop()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(l) }()
-	log.Printf("threadpaste %s listening on %s", version(), l.Addr())
+	log.Printf("threadpaste %s %s listening on %s", version(), role, l.Addr())
 	select {
 	case err := <-done:
 		return err

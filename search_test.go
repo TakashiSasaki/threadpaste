@@ -91,7 +91,7 @@ func TestSearchBackfill(t *testing.T) {
 		}
 		if i == 1 {
 			// Simulate a write from the pre-search version.
-			if _, err = b.db.Exec("INSERT INTO posts VALUES(2,'ex2','別件','新しい','text',500,500,0)"); err != nil {
+			if _, err = b.db.Exec("INSERT INTO posts(id,submission,title,body,format,created,bumped,replies) VALUES(2,'ex2','別件','新しい','text',500,500,0)"); err != nil {
 				t.Fatal(err)
 			}
 		}

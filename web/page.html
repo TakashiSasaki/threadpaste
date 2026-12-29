@@ -3,26 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} ｜ {{brand}}</title>
+<title>{{.Title}} ｜ {{.Brand.Name}}</title>
 <link rel="stylesheet" href="/board.css">
 </head>
 <body>
 <a class="skip" href="#main">本文へ</a>
 <header class="mast">
   <div class="wrap bar">
-    <a class="brand" href="/" aria-label="{{brand}} トップ">
-      <svg aria-hidden="true" viewBox="0 0 40 40" width="38" height="38">
-        <path fill="currentColor" d="M3 8Q3 3 8 3h24q5 0 5 5v19q0 5-5 5H19l-9 6v-6H8q-5 0-5-5Z"/>
-        <path d="m11 12 5.8 5.7L11 23.4m11-11.4 5.8 5.7-5.8 5.7" fill="none" stroke="white" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>{{brand}}
+    <a class="brand" href="/" aria-label="{{.Brand.Name}} トップ">
+      <span class="badge" aria-hidden="true">{{if .Brand.Mark}}{{.Brand.Mark}}{{else}}&gt;&gt;{{end}}</span>
+      <span class="wordmark">{{.Brand.Name}}{{with .Brand.Subtitle}}<span>{{.}}</span>{{end}}</span>
     </a>
-    <span class="tagline">草の根 BBS　／　ROM 歓迎</span>
+    {{with .Brand.Tagline}}<span class="tagline">{{.}}</span>{{end}}
     <nav aria-label="メイン"><a class="home" href="/" {{if eq .Screen "index"}}aria-current="page"{{end}}>投稿一覧</a>
     {{if or (eq .Screen "thread") (eq .Screen "new")}}<a class="nav-search" aria-label="掲示板全体を検索" href="/search">{{template "glass"}}</a>{{end}}
-    {{if ne .Screen "new"}}<a class="action" href="/new"><span aria-hidden="true">＋</span> 新規投稿</a>{{end}}</nav>
+    {{if and (ne .Screen "new") (not .Settings.Paused)}}<a class="action" href="/new"><span aria-hidden="true">＋</span> 新規投稿</a>{{end}}</nav>
   </div>
 </header>
 <main class="wrap" id="main">
+{{if .Settings.Notice}}<aside class="memo"><strong>管理人からのお知らせ</strong><p>{{.Settings.Notice}}</p></aside>{{end}}
+{{if .Settings.Paused}}<p class="memo">ただいま書き込みを休止しています。閲覧と検索はできます。</p>{{end}}
 {{if eq .Screen "index"}}{{template "index" .}}
 {{else if eq .Screen "search"}}{{template "search" .}}
 {{else if eq .Screen "new"}}{{template "compose" .}}
@@ -30,7 +30,7 @@
 {{else}}<div class="empty"><h1>{{.Error}}</h1><a href="/">投稿一覧に戻る</a></div>
 {{end}}
 </main>
-<footer class="wrap"><span><b class="eof">[EOF]</b> {{brand}} BBS</span><span>時刻はすべて UTC</span></footer>
+<footer class="wrap"><span><b class="eof">[EOF]</b> ROM 歓迎</span><span>時刻はすべて UTC</span></footer>
 </body>
 </html>{{end}}
 
@@ -62,12 +62,15 @@
     <a class="rowlink" href="/p/{{.ID}}">
       <span class="rowtitle"><span class="board-no">#{{.ID}}</span> {{.Title}}</span>
       <span class="meta">
+        {{if .Pinned}}<span class="pin">固定</span>{{end}}
+        {{if .Locked}}<span class="lock">書き込み停止</span>{{end}}
+        {{if .Admin}}{{template "staff"}}{{end}}
         <span class="kind {{.Format}}">{{kind .Format}}</span>
         {{if $.Newest}}<time datetime="{{datetime .Created}}">{{short .Created}}</time>
         {{else}}<time datetime="{{datetime .Bumped}}">{{short .Bumped}}</time>{{end}}
       </span>
     </a>
-    <a class="count" href="{{if .Replies}}{{link .ID (inc .Replies)}}{{else}}/p/{{.ID}}#write{{end}}" aria-label="コメント{{.Replies}}件{{if .Replies}}、最後のコメントへ{{else}}、書き込む{{end}}">{{template "bubble"}} {{.Replies}}</a>
+    <a class="count" href="{{if .Replies}}{{link .ID (inc .Replies)}}{{else if or .Locked $.Settings.Paused}}/p/{{.ID}}#r1{{else}}/p/{{.ID}}#write{{end}}" aria-label="コメント{{.Replies}}件{{if .Replies}}、最後のコメントへ{{else if or .Locked $.Settings.Paused}}、本文へ{{else}}、書き込む{{end}}">{{template "bubble"}} {{.Replies}}</a>
   </li>
   {{end}}
 </ul>
@@ -76,17 +79,20 @@
 <section class="empty paper">
   <p class="empty-icon" aria-hidden="true">&gt;&gt;1</p>
   <h2>まだ投稿がありません</h2>
-  <p>文章やコードを貼り付けて、最初のスレを立ててみませんか。</p>
-  <a class="action" href="/new">最初の投稿を書く</a>
+  {{if not .Settings.Paused}}<p>文章やコードを貼り付けて、最初のスレを立ててみませんか。</p>{{end}}
+  {{if not .Settings.Paused}}<a class="action" href="/new">最初の投稿を書く</a>{{end}}
 </section>
 {{end}}
 {{end}}
+
+{{define "staff"}}<span class="staff">★ 管理人</span>{{end}}
 
 {{define "notice"}}<p class="notice">全件公開です。<wbr>投稿後の編集・削除はできません。</p>{{end}}
 
 {{define "compose"}}
 <a class="back" href="/">← 投稿一覧</a>
 <div class="heading"><h1>新規投稿</h1></div>
+{{if or (not .Settings.Paused) .Error}}
 <form class="paper form" action="/new" method="post" autocomplete="off">
   <input name="key" type="hidden" value="{{.Key}}">
   {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
@@ -108,6 +114,7 @@
     <span class="field-hint">画像を本文中に入れるには、テキストでは画像URL（.jpg、.png など）だけの行を、Markdown では <code>![説明](画像URL)</code> を使います（16枚まで）。</span>
   </label>
   {{template "imageField" .Post.Image}}
-  <div class="submit">{{template "notice"}}<button class="action" type="submit">投稿を公開する</button></div>
+  <div class="submit">{{template "notice"}}<button class="action" type="submit" {{if .Settings.Paused}}disabled{{end}}>投稿を公開する</button></div>
 </form>
+{{end}}
 {{end}}

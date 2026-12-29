@@ -30,11 +30,13 @@ a:hover{text-decoration:underline;color:var(--deep)}
   display:flex;align-items:center
 }
 .bar{min-height:74px;gap:20px}
-.brand{color:var(--ink);font-size:23px;letter-spacing:.04em;font-weight:800;gap:9px}
+.brand{color:var(--deep);font-size:24px;font-weight:800;gap:10px;min-width:0;overflow-wrap:anywhere}
+.wordmark{font-family:system-ui,sans-serif;letter-spacing:-.035em;line-height:1.15;min-width:0}
+.wordmark span{display:block;font-size:11px;letter-spacing:.18em;margin-top:2px;color:var(--accent)}
 .brand:hover,.action:hover,.count:hover,.rowlink:hover,.sort a:hover{text-decoration:none}
-.brand svg{color:var(--accent)}
-.tagline{font-size:13px;color:var(--muted);border-left:1px solid var(--line);padding-left:20px;letter-spacing:.06em}
-.bar nav{margin-left:auto;gap:26px}
+.badge{background:var(--deep);color:#e3ffac;display:grid;place-items:center;font:700 22px var(--mono);border-radius:10px;width:45px;height:45px;flex:none;letter-spacing:-.04em}
+.tagline{min-width:0;overflow-wrap:anywhere;font-size:13px;color:var(--muted);border-left:1px solid var(--line);padding-left:20px;letter-spacing:0}
+.bar nav{flex:none;margin-left:auto;gap:26px}
 .home,.back,.trail,.raw,.respond,.jump,.pages{font-size:14px;font-weight:600}
 .home:not([aria-current]),.back{color:var(--muted)}
 .action{
@@ -141,7 +143,8 @@ footer{border-top:1px solid var(--line);padding:22px 0 30px;font-size:13px;color
   .wrap{width:calc(100% - 32px)}
   .bar{min-height:62px;gap:6px}
   .brand{font-size:20px;gap:5px}
-  .brand svg{width:31px;height:31px}
+  .badge{width:36px;height:36px;font-size:18px}
+  .wordmark span{font-size:10px;letter-spacing:.06em}
   .tagline,.home[aria-current]{display:none}
   .bar nav{gap:12px}
   .home,.action{font-size:14px}
@@ -242,3 +245,19 @@ mark{color:inherit;background:#ffe7a1;border-radius:2px}
 .sage::after{content:"]"}
 .reply+.reply{border-top:1px dashed #c6d3ca}
 .reply .plain{tab-size:4}
+.memo{border-left:4px solid var(--accent);padding:12px 16px;margin:0 0 20px;background:var(--soft);font-size:15px}
+.memo strong{color:var(--deep)}
+.memo p{white-space:pre-wrap;margin-top:4px}
+.memo#closed{margin-top:22px}
+.staff,.pin,.lock{display:inline-block;border-radius:4px;padding:1px 7px;font-weight:700;font-size:13px}
+.staff{color:white;background:#8d3429;letter-spacing:.04em}
+.pin{color:#774310;background:#fff1cc}
+.lock{color:#424943;background:#e8ebe6}
+.action:disabled{background:#596961;cursor:not-allowed}
+
+@media(max-width:780px){.tagline{display:none}}
+@media(max-width:380px){
+  .wordmark span{letter-spacing:0}
+  .badge{width:30px;height:30px;font-size:16px}
+  .bar nav .home:not([aria-current]){display:none}
+}

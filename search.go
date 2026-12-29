@@ -334,7 +334,7 @@ func (b *board) search(w http.ResponseWriter, r *http.Request) {
 	}
 	if msg := v.Search.validate(); msg != "" {
 		v.Error = msg
-		render(w, 400, v)
+		b.page(w, r, 400, v)
 		return
 	}
 	if len(v.Search.Terms) > 0 {
@@ -369,5 +369,5 @@ func (b *board) search(w http.ResponseWriter, r *http.Request) {
 	} else if r.Method == http.MethodPost {
 		v.Error = "検索語を入力してください。"
 	}
-	render(w, 200, v)
+	b.page(w, r, 200, v)
 }

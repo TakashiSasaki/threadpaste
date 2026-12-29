@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS image_links (
 ) STRICT, WITHOUT ROWID;`
 
 type board struct {
+	tenant      tenant
 	db          *sql.DB // Writes are serialized. WAL readers use a separate read-only pool.
 	read        *sql.DB
 	searchSlots chan struct{}
@@ -63,16 +64,21 @@ type post struct {
 	Title, Body, Format, Image string
 	Created, Bumped            int64
 	Replies                    int
+	Admin, Pinned, Locked      bool
 }
 
 type comment struct {
 	Number            int
 	Name, Body, Image string
 	Created           int64
-	Sage              bool
+	Sage, Admin       bool
 }
 
 func openBoard(filename string) (*board, error) {
+	return openTenant(filename, tenant{Name: "Threadpaste"})
+}
+
+func openTenant(filename string, t tenant) (*board, error) {
 	full, err := filepath.Abs(filename)
 	if err != nil {
 		return nil, err
@@ -87,6 +93,10 @@ func openBoard(filename string) (*board, error) {
 	if _, err = db.Exec(schema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("initialize board: %w", err)
+	}
+	if err = initControls(db, t.ID); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("initialize board controls: %w", err)
 	}
 	if err = initSearch(db); err != nil {
 		db.Close()
@@ -105,7 +115,7 @@ func openBoard(filename string) (*board, error) {
 		return nil, err
 	}
 	// At least one connection remains available for ordinary views.
-	return &board{db: db, read: read, searchSlots: make(chan struct{}, 2)}, nil
+	return &board{tenant: t, db: db, read: read, searchSlots: make(chan struct{}, 2)}, nil
 }
 
 // A fresh random submission ID belongs to one form, never to a visitor.
@@ -118,19 +128,22 @@ func (b *board) create(ctx context.Context, key string, p post) (int64, error) {
 	defer tx.Rollback()
 	now := time.Now().UnixMicro()
 	var id int64
-	err = tx.QueryRowContext(ctx, `INSERT INTO posts(submission,title,body,format,created,bumped)
-		VALUES(?,?,?,?,?,?) ON CONFLICT(submission) DO NOTHING RETURNING id`,
-		key, p.Title, p.Body, p.Format, now, now).Scan(&id)
+	err = tx.QueryRowContext(ctx, `INSERT INTO posts(submission,title,body,format,created,bumped,admin)
+		VALUES(?,?,?,?,?,?,?) ON CONFLICT(submission) DO NOTHING RETURNING id`,
+		key, p.Title, p.Body, p.Format, now, now, p.Admin).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = tx.QueryRowContext(ctx, `SELECT id FROM posts WHERE submission=? AND title=? AND body=? AND format=?
+		err = tx.QueryRowContext(ctx, `SELECT id FROM posts WHERE submission=? AND title=? AND body=? AND format=? AND admin=?
 			AND coalesce((SELECT url FROM image_links WHERE post_id=posts.id AND number=1),'')=?`,
-			key, p.Title, p.Body, p.Format, p.Image).Scan(&id)
+			key, p.Title, p.Body, p.Format, p.Admin, p.Image).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, errReused
 		}
 		return id, err
 	}
 	if err != nil {
+		return 0, err
+	}
+	if err = allowWrite(ctx, tx, id, p.Admin); err != nil {
 		return 0, err
 	}
 	if err = addImage(ctx, tx, id, 1, p.Image); err != nil {
@@ -152,9 +165,9 @@ func (b *board) reply(ctx context.Context, id int64, key string, c comment) (int
 	defer tx.Rollback()
 	var n int
 	var same bool
-	err = tx.QueryRowContext(ctx, `SELECT number, post_id=? AND name=? AND body=? AND sage=?
+	err = tx.QueryRowContext(ctx, `SELECT number, post_id=? AND name=? AND body=? AND sage=? AND admin=?
 		AND coalesce((SELECT url FROM image_links i WHERE i.post_id=comments.post_id AND i.number=comments.number),'')=?
-		FROM comments WHERE submission=?`, id, c.Name, c.Body, c.Sage, c.Image, key).Scan(&n, &same)
+		FROM comments WHERE submission=?`, id, c.Name, c.Body, c.Sage, c.Admin, c.Image, key).Scan(&n, &same)
 	if err == nil {
 		if !same {
 			return 0, errReused
@@ -164,14 +177,17 @@ func (b *board) reply(ctx context.Context, id int64, key string, c comment) (int
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
+	if err = allowWrite(ctx, tx, id, c.Admin); err != nil {
+		return 0, err
+	}
 	now := time.Now().UnixMicro()
 	err = tx.QueryRowContext(ctx, `UPDATE posts SET replies=replies+1,
 		bumped=CASE WHEN ? THEN bumped ELSE ? END WHERE id=? RETURNING replies+1`, c.Sage, now, id).Scan(&n)
 	if err != nil {
 		return 0, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO comments(post_id,number,submission,name,body,created,sage)
-		VALUES(?,?,?,?,?,?,?)`, id, n, key, c.Name, c.Body, now, c.Sage); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO comments(post_id,number,submission,name,body,created,sage,admin)
+		VALUES(?,?,?,?,?,?,?,?)`, id, n, key, c.Name, c.Body, now, c.Sage, c.Admin); err != nil {
 		return 0, err
 	}
 	if err = addImage(ctx, tx, id, n, c.Image); err != nil {
@@ -184,11 +200,11 @@ func (b *board) reply(ctx context.Context, id int64, key string, c comment) (int
 }
 
 func (b *board) list(ctx context.Context, newest bool, page int) ([]post, bool, error) {
-	order := "bumped DESC, id DESC"
+	order := "pinned DESC, bumped DESC, id DESC"
 	if newest {
 		order = "id DESC"
 	}
-	rows, err := b.read.QueryContext(ctx, `SELECT id,title,format,created,bumped,replies
+	rows, err := b.read.QueryContext(ctx, `SELECT id,title,format,created,bumped,replies,admin,pinned,locked
 		FROM posts ORDER BY `+order+` LIMIT ? OFFSET ?`, threadsPerPage+1, (page-1)*threadsPerPage)
 	if err != nil {
 		return nil, false, err
@@ -197,7 +213,7 @@ func (b *board) list(ctx context.Context, newest bool, page int) ([]post, bool, 
 	var posts []post
 	for rows.Next() {
 		var p post
-		if err = rows.Scan(&p.ID, &p.Title, &p.Format, &p.Created, &p.Bumped, &p.Replies); err != nil {
+		if err = rows.Scan(&p.ID, &p.Title, &p.Format, &p.Created, &p.Bumped, &p.Replies, &p.Admin, &p.Pinned, &p.Locked); err != nil {
 			return nil, false, err
 		}
 		if len(posts) == threadsPerPage {
@@ -210,16 +226,16 @@ func (b *board) list(ctx context.Context, newest bool, page int) ([]post, bool, 
 
 func (b *board) get(ctx context.Context, id int64) (post, error) {
 	p := post{ID: id}
-	err := b.read.QueryRowContext(ctx, `SELECT title,body,format,created,bumped,replies,coalesce(i.url,'')
+	err := b.read.QueryRowContext(ctx, `SELECT title,body,format,created,bumped,replies,admin,pinned,locked,coalesce(i.url,'')
 		FROM posts p LEFT JOIN image_links i ON i.post_id=p.id AND i.number=1 WHERE p.id=?`, id).
-		Scan(&p.Title, &p.Body, &p.Format, &p.Created, &p.Bumped, &p.Replies, &p.Image)
+		Scan(&p.Title, &p.Body, &p.Format, &p.Created, &p.Bumped, &p.Replies, &p.Admin, &p.Pinned, &p.Locked, &p.Image)
 	return p, err
 }
 
 func (b *board) comments(ctx context.Context, p post, page int) ([]comment, error) {
 	// Respect the count from the opening read even if new replies have arrived.
 	start := 2 + (page-1)*repliesPerPage
-	rows, err := b.read.QueryContext(ctx, `SELECT c.number,name,body,created,sage,coalesce(i.url,'')
+	rows, err := b.read.QueryContext(ctx, `SELECT c.number,name,body,created,sage,admin,coalesce(i.url,'')
 		FROM comments c LEFT JOIN image_links i USING(post_id,number)
 		WHERE c.post_id=? AND c.number BETWEEN ? AND ? ORDER BY c.number`,
 		p.ID, start, min(start+repliesPerPage-1, p.Replies+1))
@@ -230,7 +246,7 @@ func (b *board) comments(ctx context.Context, p post, page int) ([]comment, erro
 	var replies []comment
 	for rows.Next() {
 		var c comment
-		if err = rows.Scan(&c.Number, &c.Name, &c.Body, &c.Created, &c.Sage, &c.Image); err != nil {
+		if err = rows.Scan(&c.Number, &c.Name, &c.Body, &c.Created, &c.Sage, &c.Admin, &c.Image); err != nil {
 			return nil, err
 		}
 		replies = append(replies, c)

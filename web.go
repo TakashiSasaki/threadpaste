@@ -112,7 +112,7 @@ func (b *board) index(w http.ResponseWriter, r *http.Request) {
 	if more {
 		v.Next = href(page + 1)
 	}
-	render(w, 200, v)
+	b.page(w, r, 200, v)
 }
 
 var validKey = regexp.MustCompile(`^[A-Z2-7]{26,80}$`)
@@ -149,7 +149,7 @@ func parse(w http.ResponseWriter, r *http.Request, limit int64) bool {
 func (b *board) compose(w http.ResponseWriter, r *http.Request) {
 	v := view{Screen: "new", Title: "新規投稿", Key: rand.Text(), Post: post{Format: "text"}}
 	if r.Method != http.MethodPost {
-		render(w, 200, v)
+		b.page(w, r, 200, v)
 		return
 	}
 	if !parse(w, r, 420<<10) {
@@ -157,30 +157,17 @@ func (b *board) compose(w http.ResponseWriter, r *http.Request) {
 	}
 	f := r.PostForm
 	p := post{Title: strings.TrimSpace(f.Get("title")), Body: cleanLines(f.Get("body")), Format: f.Get("format"), Image: strings.TrimSpace(f.Get("image_url"))}
-	switch {
-	case !validOptionalImage(p.Image):
-		v.Error = imageHint
-	case p.Format != "text" && p.Format != "code" && p.Format != "markdown":
-		p.Format = "text"
-		v.Error = "形式を選んでください。"
-	case strings.ContainsAny(p.Title, "\r\n") || utf8.RuneCountInString(p.Title) > 100:
-		v.Error = "タイトルは1行、100文字以内で入力してください。"
-	case strings.TrimSpace(p.Body) == "":
-		v.Error = "本文を入力してください。"
-	case utf8.RuneCountInString(p.Body) > maxText:
-		v.Error = "本文は32,768文字以内で入力してください。"
-	}
+	v.Error = preparePost(&p)
 	if v.Error == "" {
-		if p.Title == "" {
-			first, _, _ := strings.Cut(strings.TrimSpace(p.Body), "\n")
-			p.Title = strings.TrimSpace(first)
-			if title := []rune(p.Title); len(title) > 56 {
-				p.Title = string(title[:55]) + "…"
-			}
-		}
 		id, err := b.create(r.Context(), f.Get("key"), p)
 		if err == nil {
 			http.Redirect(w, r, threadURL(id, 1), http.StatusSeeOther)
+			return
+		}
+		if errors.Is(err, errClosed) {
+			v.Post = p
+			v.Error = closedMessage
+			b.page(w, r, 409, v)
 			return
 		}
 		if !errors.Is(err, errReused) {
@@ -190,7 +177,7 @@ func (b *board) compose(w http.ResponseWriter, r *http.Request) {
 		v.Error = "送信済みのフォームです。別の投稿として公開する場合はもう一度送信してください。"
 	}
 	v.Post = p
-	render(w, 422, v)
+	b.page(w, r, 422, v)
 }
 
 func (b *board) raw(w http.ResponseWriter, r *http.Request) {
@@ -230,6 +217,9 @@ func (b *board) showThread(w http.ResponseWriter, r *http.Request, draft comment
 	status := http.StatusOK
 	if message != "" {
 		status = 422
+		if message == closedMessage {
+			status = 409
+		}
 	} else if q.Has("to") {
 		n, err := strconv.Atoi(q.Get("to"))
 		if err != nil || n < 1 || n > p.Replies+1 {
@@ -249,7 +239,7 @@ func (b *board) showThread(w http.ResponseWriter, r *http.Request, draft comment
 		problem(w, err)
 		return
 	}
-	render(w, status, v)
+	b.page(w, r, status, v)
 }
 
 func (b *board) write(w http.ResponseWriter, r *http.Request) {
@@ -258,21 +248,16 @@ func (b *board) write(w http.ResponseWriter, r *http.Request) {
 	}
 	f := r.PostForm
 	c := comment{Name: strings.TrimSpace(f.Get("name")), Body: cleanLines(f.Get("body")), Sage: f.Get("sage") == "1", Image: strings.TrimSpace(f.Get("image_url"))}
-	var message string
-	switch {
-	case !validOptionalImage(c.Image):
-		message = imageHint
-	case strings.ContainsAny(c.Name, "\r\n") || utf8.RuneCountInString(c.Name) > 32:
-		message = "名前は1行、32文字以内で入力してください。"
-	case strings.TrimSpace(c.Body) == "":
-		message = "コメントを入力してください。"
-	case utf8.RuneCountInString(c.Body) > maxComment:
-		message = "コメントは2,048文字以内で入力してください。"
-	default:
+	message := validateComment(c)
+	if message == "" {
 		id := requestID(r)
 		n, err := b.reply(r.Context(), id, f.Get("key"), c)
 		if err == nil {
 			http.Redirect(w, r, permalink(id, n), http.StatusSeeOther)
+			return
+		}
+		if errors.Is(err, errClosed) {
+			b.showThread(w, r, c, closedMessage)
 			return
 		}
 		if !errors.Is(err, errReused) {
@@ -282,4 +267,58 @@ func (b *board) write(w http.ResponseWriter, r *http.Request) {
 		message = "送信済みのフォームです。別のコメントとして書き込む場合はもう一度送信してください。"
 	}
 	b.showThread(w, r, c, message)
+}
+
+const closedMessage = "書き込みは停止中です。内容は保存されていません。"
+
+func preparePost(p *post) string {
+	switch {
+	case !validOptionalImage(p.Image):
+		return imageHint
+	case p.Format != "text" && p.Format != "code" && p.Format != "markdown":
+		p.Format = "text"
+		return "形式を選んでください。"
+	case strings.ContainsAny(p.Title, "\r\n") || utf8.RuneCountInString(p.Title) > 100:
+		return "タイトルは1行、100文字以内で入力してください。"
+	case strings.TrimSpace(p.Body) == "":
+		return "本文を入力してください。"
+	case utf8.RuneCountInString(p.Body) > maxText:
+		return "本文は32,768文字以内で入力してください。"
+	}
+	if p.Title == "" {
+		first, _, _ := strings.Cut(strings.TrimSpace(p.Body), "\n")
+		p.Title = strings.TrimSpace(first)
+		if title := []rune(p.Title); len(title) > 56 {
+			p.Title = string(title[:55]) + "…"
+		}
+	}
+	return ""
+}
+
+func validateComment(c comment) string {
+	switch {
+	case !validOptionalImage(c.Image):
+		return imageHint
+	case strings.ContainsAny(c.Name, "\r\n") || utf8.RuneCountInString(c.Name) > 32:
+		return "名前は1行、32文字以内で入力してください。"
+	case !c.Admin && (strings.Contains(c.Name, "★") || c.Name == "管理人"):
+		return "「★」と「管理人」は管理人用の表示です。ほかの名前を入力してください。"
+	case strings.TrimSpace(c.Body) == "":
+		return "コメントを入力してください。"
+	case utf8.RuneCountInString(c.Body) > maxComment:
+		return "コメントは2,048文字以内で入力してください。"
+	}
+	return ""
+}
+
+func (b *board) page(w http.ResponseWriter, r *http.Request, status int, v view) {
+	cfg, err := b.settings(r.Context())
+	if err != nil {
+		problem(w, err)
+		return
+	}
+	v.Brand = b.tenant
+	v.Settings = cfg
+	v.Closed = cfg.Paused || v.Post.Locked
+	render(w, status, v)
 }

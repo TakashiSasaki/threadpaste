@@ -18,8 +18,6 @@ import (
 	"github.com/yuin/goldmark/util"
 )
 
-const boardName = "貼り紙"
-
 //go:embed web/*
 var assets embed.FS
 
@@ -103,6 +101,9 @@ func references(id int64, c comment) []fragment {
 }
 
 type view struct {
+	Brand                     tenant
+	Settings                  settings
+	Closed                    bool
 	Nonce                     string
 	Pictures                  *pictureChoice
 	Search                    searchOptions
@@ -119,8 +120,7 @@ type view struct {
 }
 
 var pages = template.Must(template.New("board").Funcs(template.FuncMap{
-	"brand": func() string { return boardName },
-	"link":  permalink,
+	"link": permalink,
 	"kind": func(s string) string {
 		return map[string]string{"text": "テキスト", "code": "コード", "markdown": "Markdown"}[s]
 	},
@@ -172,7 +172,7 @@ func render(w http.ResponseWriter, status int, v view) {
 }
 
 func fail(w http.ResponseWriter, status int, why string) {
-	render(w, status, view{Screen: "error", Title: http.StatusText(status), Error: why})
+	render(w, status, view{Brand: tenant{Name: "掲示板"}, Screen: "error", Title: http.StatusText(status), Error: why})
 }
 
 func cleanLines(s string) string {

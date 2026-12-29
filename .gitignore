@@ -4,3 +4,14 @@
 *.sqlite
 *.sqlite-*
 *.sock
+
+# Private operator configuration, data and credentials
+/boards.json
+*.token
+.env
+.env.*
+*.pem
+*.key
+/boards/
+/private/
+__pycache__/
