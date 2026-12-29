@@ -89,6 +89,15 @@ async def main(binary):
         with (root / "boards.json").open("x") as f:
             os.fchmod(f.fileno(), 0o600)
             json.dump(config, f)
+        env = dict(os.environ, XDG_STATE_HOME=str(root))
+        configs = ["-boards", root / "boards.json"]
+        operator = ["-mcp-socket", root / "admin.sock"]
+        for invalid in [operator, configs + operator + ["-listen", "127.0.0.1:0"],
+                        configs + operator + ["-socket", root / "web.sock"],
+                        configs + ["-db", root / "other.db"]]:
+            p = subprocess.run([binary, *invalid], env=env, timeout=5, capture_output=True)
+            assert p.returncode != 0 and b"listening on " not in p.stderr
+        assert not (root / "threadpaste").exists()
         for first in [True, False]:
             with serve(binary, root, "mcp-socket") as op, serve(binary, root, "socket") as web:
                 await asyncio.gather(*(exercise(op, key, tok, first) for key, tok in tokens.items()))

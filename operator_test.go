@@ -142,7 +142,9 @@ func TestBoardControls(t *testing.T) {
 		}
 	}
 	locked := do(t, h, "GET", "/p/1", nil, 200).Body.String()
-	mustContain(t, locked, "このスレは書き込みを停止", "固定")
+	mustContain(t, locked, "このスレは書き込みを停止")
+	top, _, _ := strings.Cut(locked, `<section id="comments"`)
+	mustContain(t, top, "固定", `class="lock">書き込み停止`)
 	if strings.Contains(locked, `id="write"`) {
 		t.Fatal("locked form visible")
 	}

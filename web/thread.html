@@ -13,6 +13,7 @@
     <div class="meta">
       <a class="num" href="/p/{{.Post.ID}}#r1">1</a>{{if .Post.Admin}}{{template "staff"}}{{else}}<span class="name">名無しさん</span>{{end}}
       {{if .Post.Pinned}}<span class="pin">固定</span>{{end}}
+      {{if .Post.Locked}}<span class="lock">書き込み停止</span>{{end}}
       <time datetime="{{datetime .Post.Created}}">{{date .Post.Created}}</time>
       <span class="kind {{.Post.Format}}">{{kind .Post.Format}}</span>
       <a class="raw" href="/p/{{.Post.ID}}/raw">原文</a>

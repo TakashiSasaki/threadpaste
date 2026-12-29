@@ -1,0 +1,23 @@
+[Unit]
+Description=Threadpaste board administration over private MCP
+
+[Service]
+Type=exec
+UMask=0077
+RuntimeDirectory=threadpaste-admin
+RuntimeDirectoryMode=0700
+StateDirectory=threadpaste
+StateDirectoryMode=0700
+WorkingDirectory=%t/threadpaste-admin
+ExecStart=%h/.local/share/threadpaste/current/threadpaste -boards %h/.config/threadpaste/boards.json -mcp-socket %t/threadpaste-admin/mcp.sock
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+LimitCORE=0
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=default.target

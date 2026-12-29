@@ -1,0 +1,30 @@
+# Import inside an existing HTTPS site, passing an absolute remote_ip
+# allowlist file and an absolute Unix socket path. Reserve /bbs/* for MCP.
+@board_api path /bbs/*
+@board_denied not {
+	import {args[0]}
+}
+@board_browser header Origin *
+@board_method not method POST
+log_skip @board_api
+handle @board_api {
+	route {
+		header Cache-Control "no-store, no-transform"
+		header X-Robots-Tag "noindex, nofollow"
+		respond @board_denied 403
+		respond @board_browser 403
+		header @board_method Allow "POST"
+		respond @board_method 405
+		request_body {
+			max_size 256KiB
+		}
+		reverse_proxy unix/{args[1]} {
+			header_up Host {host}
+			header_up -Cookie
+			header_up -Proxy-Authorization
+			header_up -Forwarded
+			header_up -X-Real-IP
+			header_down Cache-Control "no-store, no-transform"
+		}
+	}
+}

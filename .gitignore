@@ -6,7 +6,12 @@
 *.sock
 
 # Private operator configuration, data and credentials
-/boards.json
+boards.json
+Caddyfile
+allowed.caddy
+*.log
+*.sqlite3
+*.sqlite3-*
 *.token
 .env
 .env.*
