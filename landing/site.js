@@ -24,7 +24,7 @@ for (const button of document.querySelectorAll("[data-copy]")) {
   button.hidden = false;
   button.addEventListener("click", async () => {
     const url = button.dataset.copy === "url";
-    const source = url ? endpoint : panels.querySelector("div:not([hidden]) .prompt");
+    const source = url ? endpoint : panels.querySelector(":scope > div:not([hidden]) .prompt");
     try {
       await navigator.clipboard.writeText(source.textContent);
       notice.textContent = url ? "接続先 URL をコピーしました" : "依頼文をコピーしました";

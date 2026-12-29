@@ -68,10 +68,12 @@ def check(browser, origin, javascript, *, intercept):
                 assert page.locator("#examples > div:visible").count() == 1
                 assert page.locator(f"#{panel}").is_visible()
                 assert page.locator(f"#{panel} code").inner_text() in TOOLS
+                page.locator('[data-copy="prompt"]').click()
+                expect(page.locator("#notice")).to_contain_text("依頼文")
+                assert page.evaluate("navigator.clipboard.readText()") == page.locator(
+                    f"#{panel} .prompt"
+                ).inner_text(), (panel, width)
                 layout(page, width)
-        page.locator('[data-copy="prompt"]').click()
-        expect(page.locator("#notice")).to_contain_text("依頼文")
-        assert page.evaluate("navigator.clipboard.readText()") == page.locator("#search .prompt").inner_text()
         page.locator(".primary").click()
         assert page.url == origin + "/#connect"
         copy = page.locator('[data-copy="url"]')
@@ -81,6 +83,9 @@ def check(browser, origin, javascript, *, intercept):
         page.evaluate("Object.defineProperty(navigator, 'clipboard', {value: undefined})")
         copy.click()
         assert page.evaluate("getSelection().toString()") == origin + "/mcp"
+        page.locator('button[aria-controls="status"]').click()
+        page.locator('[data-copy="prompt"]').click()
+        assert page.evaluate("getSelection().toString()") == page.locator("#status .prompt").inner_text()
     else:
         assert page.locator("button:visible").count() == 0
         assert "/mcp" in page.locator("#connect").inner_text()
