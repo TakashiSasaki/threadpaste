@@ -49,7 +49,13 @@ CREATE TABLE IF NOT EXISTS image_links (
 ) STRICT, WITHOUT ROWID;`
 
 type board struct {
-	db *sql.DB
+	db          *sql.DB // Writes are serialized. WAL readers use a separate read-only pool.
+	read        *sql.DB
+	searchSlots chan struct{}
+}
+
+func (b *board) Close() error {
+	return errors.Join(b.read.Close(), b.db.Close())
 }
 
 type post struct {
@@ -76,7 +82,7 @@ func openBoard(filename string) (*board, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The single connection also bounds the SQLite page cache for a small board.
+	// Only one transaction can write to a SQLite database at a time.
 	db.SetMaxOpenConns(1)
 	if _, err = db.Exec(schema); err != nil {
 		db.Close()
@@ -86,7 +92,20 @@ func openBoard(filename string) (*board, error) {
 		db.Close()
 		return nil, fmt.Errorf("initialize search index: %w", err)
 	}
-	return &board{db}, nil
+	read, err := sql.Open("sqlite", u.String()+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)&_pragma=cache_size(-1024)")
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	read.SetMaxOpenConns(3)
+	read.SetMaxIdleConns(1)
+	if err = read.Ping(); err != nil {
+		read.Close()
+		db.Close()
+		return nil, err
+	}
+	// At least one connection remains available for ordinary views.
+	return &board{db: db, read: read, searchSlots: make(chan struct{}, 2)}, nil
 }
 
 // A fresh random submission ID belongs to one form, never to a visitor.
@@ -169,7 +188,7 @@ func (b *board) list(ctx context.Context, newest bool, page int) ([]post, bool, 
 	if newest {
 		order = "id DESC"
 	}
-	rows, err := b.db.QueryContext(ctx, `SELECT id,title,format,created,bumped,replies
+	rows, err := b.read.QueryContext(ctx, `SELECT id,title,format,created,bumped,replies
 		FROM posts ORDER BY `+order+` LIMIT ? OFFSET ?`, threadsPerPage+1, (page-1)*threadsPerPage)
 	if err != nil {
 		return nil, false, err
@@ -191,7 +210,7 @@ func (b *board) list(ctx context.Context, newest bool, page int) ([]post, bool, 
 
 func (b *board) get(ctx context.Context, id int64) (post, error) {
 	p := post{ID: id}
-	err := b.db.QueryRowContext(ctx, `SELECT title,body,format,created,bumped,replies,coalesce(i.url,'')
+	err := b.read.QueryRowContext(ctx, `SELECT title,body,format,created,bumped,replies,coalesce(i.url,'')
 		FROM posts p LEFT JOIN image_links i ON i.post_id=p.id AND i.number=1 WHERE p.id=?`, id).
 		Scan(&p.Title, &p.Body, &p.Format, &p.Created, &p.Bumped, &p.Replies, &p.Image)
 	return p, err
@@ -200,7 +219,7 @@ func (b *board) get(ctx context.Context, id int64) (post, error) {
 func (b *board) comments(ctx context.Context, p post, page int) ([]comment, error) {
 	// Respect the count from the opening read even if new replies have arrived.
 	start := 2 + (page-1)*repliesPerPage
-	rows, err := b.db.QueryContext(ctx, `SELECT c.number,name,body,created,sage,coalesce(i.url,'')
+	rows, err := b.read.QueryContext(ctx, `SELECT c.number,name,body,created,sage,coalesce(i.url,'')
 		FROM comments c LEFT JOIN image_links i USING(post_id,number)
 		WHERE c.post_id=? AND c.number BETWEEN ? AND ? ORDER BY c.number`,
 		p.ID, start, min(start+repliesPerPage-1, p.Replies+1))

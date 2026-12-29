@@ -16,7 +16,7 @@ func openTest(t *testing.T, file string) *board {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { b.db.Close() })
+	t.Cleanup(func() { b.Close() })
 	return b
 }
 
@@ -65,7 +65,7 @@ func TestWriteRetryAndReopen(t *testing.T) {
 	if _, err := b.reply(ctx, 42, rand.Text(), c); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal(err)
 	}
-	if err := b.db.Close(); err != nil {
+	if err := b.Close(); err != nil {
 		t.Fatal(err)
 	}
 	reopened := openTest(t, path)

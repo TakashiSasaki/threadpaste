@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSearchTerms(t *testing.T) {
@@ -99,7 +101,7 @@ func TestSearchBackfill(t *testing.T) {
 				t.Fatalf("missing later write: %+v %v", hits, err)
 			}
 		}
-		b.db.Close()
+		b.Close()
 	}
 }
 
@@ -136,4 +138,89 @@ func TestSearchPagesAndEscaping(t *testing.T) {
 	}
 	mustContain(t, do(t, h, "POST", "/search", url.Values{"q": {"　 "}}, 200).Body.String(), "検索語を入力")
 	mustContain(t, do(t, h, "POST", "/search", url.Values{"q": {"該当無し"}}, 200).Body.String(), "一致する投稿やコメントはありません")
+}
+
+func TestSearchIsolation(t *testing.T) {
+	b := testBoard(t)
+	id := addPost(t, b, post{Title: "スレ", Body: "日本語", Format: "text"})
+	if _, err := b.read.Exec("UPDATE posts SET title='変更'"); err == nil {
+		t.Fatal("query pool can write")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	// Hold both search slots and snapshots. Normal reads and a write must
+	// still have connections, and excess searches must not block them.
+	for range cap(b.searchSlots) {
+		tx, err := b.read.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		var title string
+		if err := tx.QueryRowContext(ctx, "SELECT title FROM posts WHERE id=?", id).Scan(&title); err != nil {
+			t.Fatal(err)
+		}
+		b.searchSlots <- struct{}{}
+	}
+	r := do(t, b.handler(), "GET", "/search?q=日本", nil, 503)
+	if r.Header().Get("Retry-After") == "" {
+		t.Fatal("missing retry hint")
+	}
+	if n, err := b.reply(ctx, id, rand.Text(), comment{Body: "まだ書ける"}); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	if p, err := b.get(ctx, id); err != nil || p.Replies != 1 {
+		t.Fatal(p, err)
+	}
+	<-b.searchSlots
+	hits, n, err := b.find(ctx, searchOptions{Thread: id, Terms: []string{"書ける"}}, 1)
+	if err != nil || n != 1 || hits[0].Number != 2 {
+		t.Fatal(hits, err)
+	}
+}
+
+func TestMigrateFirstSearchIndex(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "old.db")
+	old, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = old.Exec(schema + `
+        CREATE VIRTUAL TABLE search_v1 USING fts5(title,body,post_id UNINDEXED,number UNINDEXED,content='',contentless_unindexed=1,tokenize='ascii');
+        INSERT INTO posts(id,submission,title,body,format,created,bumped,replies) VALUES (1,'a','ABC','あの日','text',100,200,1),(10,'b','あの日','ＢＢＳ','text',250,250,0);
+        INSERT INTO comments VALUES (1,2,'c','','あの日のメモ',200,0);
+        INSERT INTO image_links VALUES(1,2,'https://example.org/1.jpg');
+        INSERT INTO search_v1(title,body,post_id,number) VALUES ('','',1,1);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b := openTest(t, file)
+	for _, tc := range []struct {
+		thread      int64
+		word, scope string
+		want        int
+	}{
+		{1, "あの日", "all", 2}, {10, "あの日", "all", 1}, {1, "あの日", "comments", 1}, {1, "あの日", "title", 0}, {10, "bbs", "body", 1}, {0, "t1", "all", 0}, {0, "あの日", "all", 3},
+	} {
+		hits, n, err := b.find(t.Context(), searchOptions{Thread: tc.thread, Terms: []string{tc.word}, Scope: tc.scope}, 1)
+		if err != nil || n != tc.want {
+			t.Errorf("%+v: %d %v", tc, n, err)
+		}
+		for _, h := range hits {
+			if tc.thread != 0 && tc.thread != h.ID {
+				t.Fatal("cross-thread match")
+			}
+		}
+	}
+	p, err := b.get(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, err := b.comments(t.Context(), p, 1)
+	if err != nil || len(cs) != 1 || cs[0].Image != "https://example.org/1.jpg" {
+		t.Fatal(cs, err)
+	}
 }

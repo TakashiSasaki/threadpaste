@@ -94,7 +94,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	defer b.db.Close()
+	defer b.Close()
 	l, err := listen(*address, *socket)
 	if err != nil {
 		return err

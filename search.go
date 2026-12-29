@@ -41,15 +41,19 @@ func tokens(s string) string {
 	return string(buf)
 }
 
+// The t prefix never occurs in hex-encoded text. FTS can intersect the
+// thread and text posting lists before fetching any document metadata.
+func threadToken(id int64) string { return "t" + strconv.FormatInt(id, 10) }
+
 // Only postings and the two location fields are retained. The original
 // title and body are always read from their owning tables.
-const searchDDL = `CREATE VIRTUAL TABLE search_v1 USING fts5(
-	title,body,post_id UNINDEXED,number UNINDEXED,
+const searchDDL = `CREATE VIRTUAL TABLE search_v2 USING fts5(
+	title,body,thread,post_id UNINDEXED,number UNINDEXED,
 	content='', contentless_unindexed=1, tokenize='ascii'
 )`
 
 func indexEntry(ctx context.Context, tx *sql.Tx, id int64, number int, title, body string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO search_v1(title,body,post_id,number) VALUES (?,?,?,?)`, tokens(title), tokens(body), id, number)
+	_, err := tx.ExecContext(ctx, `INSERT INTO search_v2(title,body,thread,post_id,number) VALUES (?,?,?,?,?)`, tokens(title), tokens(body), threadToken(id), id, number)
 	return err
 }
 
@@ -63,21 +67,21 @@ func initSearch(db *sql.DB) error {
 	}
 	defer tx.Rollback()
 	var exists bool
-	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='search_v1')`).Scan(&exists)
+	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='search_v2')`).Scan(&exists)
 	if err != nil {
 		return err
 	}
 	if exists {
 		var current bool
 		err = tx.QueryRow(`SELECT (SELECT count(*) FROM posts)+(SELECT count(*) FROM comments)
-			=coalesce((SELECT rowid FROM search_v1 ORDER BY rowid DESC LIMIT 1),0)`).Scan(&current)
+			=coalesce((SELECT rowid FROM search_v2 ORDER BY rowid DESC LIMIT 1),0)`).Scan(&current)
 		if err != nil {
 			return err
 		}
 		if current {
 			return tx.Commit()
 		}
-		if _, err = tx.Exec("INSERT INTO search_v1(search_v1) VALUES ('delete-all')"); err != nil {
+		if _, err = tx.Exec("INSERT INTO search_v2(search_v2) VALUES ('delete-all')"); err != nil {
 			return err
 		}
 	} else if _, err = tx.Exec(searchDDL); err != nil {
@@ -115,6 +119,16 @@ func initSearch(db *sql.DB) error {
 	if err = rows.Err(); err != nil {
 		return err
 	}
+	// Retire only the obsolete, derived index. Source rows are immutable.
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema
+        WHERE name='search_v1' AND sql LIKE 'CREATE VIRTUAL TABLE search_v1 USING fts5(%')`).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		if _, err = tx.Exec("DROP TABLE search_v1"); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
@@ -144,6 +158,9 @@ func (s *searchOptions) validate() string {
 
 func (s searchOptions) expr() string {
 	var phrases []string
+	if s.Thread > 0 {
+		phrases = append(phrases, "thread : "+threadToken(s.Thread))
+	}
 	for _, word := range s.Terms {
 		phrase := `"` + tokens(word) + `"`
 		if s.Scope == "title" || s.Scope == "body" {
@@ -166,9 +183,17 @@ type searchHit struct {
 	Title, Snippet []highlight
 }
 
+var errSearchBusy = errors.New("search slots busy")
+
 func (b *board) find(ctx context.Context, s searchOptions, page int) ([]searchHit, int, error) {
 	if len(s.Terms) == 0 {
 		return nil, 0, nil
+	}
+	select {
+	case b.searchSlots <- struct{}{}:
+		defer func() { <-b.searchSlots }()
+	default:
+		return nil, 0, errSearchBusy
 	}
 	filter := ""
 	switch s.Scope {
@@ -178,15 +203,15 @@ func (b *board) find(ctx context.Context, s searchOptions, page int) ([]searchHi
 		filter = " AND number>1"
 	}
 	// Materialize only matching document keys before fetching the current page.
-	rows, err := b.db.QueryContext(ctx, `WITH matches AS (
+	rows, err := b.read.QueryContext(ctx, `WITH matches AS (
 		SELECT rowid AS seq,post_id,number,count(*) OVER () AS total
-		FROM search_v1 WHERE search_v1 MATCH ? AND (?=0 OR post_id=?)`+filter+`
+		FROM search_v2 WHERE search_v2 MATCH ?`+filter+`
 		ORDER BY seq DESC LIMIT ? OFFSET ?
 	)
 	SELECT p.id,m.number,p.title,coalesce(c.body,p.body),coalesce(c.created,p.created),m.total
 	FROM matches m JOIN posts p ON p.id=m.post_id
 	LEFT JOIN comments c ON c.post_id=p.id AND c.number=m.number
-	ORDER BY m.seq DESC`, s.expr(), s.Thread, s.Thread, hitsPerPage, (page-1)*hitsPerPage)
+	ORDER BY m.seq DESC`, s.expr(), hitsPerPage, (page-1)*hitsPerPage)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -296,7 +321,7 @@ func (b *board) search(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v.Search.Thread = id
-		err = b.db.QueryRowContext(r.Context(), "SELECT title FROM posts WHERE id=?", id).Scan(&v.Search.ThreadTitle)
+		err = b.read.QueryRowContext(r.Context(), "SELECT title FROM posts WHERE id=?", id).Scan(&v.Search.ThreadTitle)
 		if err != nil {
 			problem(w, err)
 			return
@@ -317,6 +342,11 @@ func (b *board) search(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		v.Hits, v.Count, err = b.find(ctx, v.Search, v.Page)
 		if err != nil {
+			if errors.Is(err, errSearchBusy) {
+				w.Header().Set("Retry-After", "2")
+				fail(w, 503, "検索が混み合っています。少し待ってからもう一度お試しください。")
+				return
+			}
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				fail(w, 503, "検索に時間がかかっています。検索語を絞ってください。")
 				return
