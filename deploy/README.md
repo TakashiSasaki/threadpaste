@@ -8,6 +8,7 @@
 2. 新規のサーバーには [Web と管理 MCP を分離して設置する例](#web-と管理-mcp-を分離して設置する) を使えます。管理は全板共通の OAuth のみが初期設定です。板別トークンは必要ありません。
 3. 通常の HTTPS と同じ板を別経路でも配信する場合は [Onion Service の例](#onion-service-で同じ板を配信する) を参照してください。
 4. [結合テスト](../README.md#任意の結合テスト) の `tests/deployment.py` で、公開や DNS 設定の前に配布例を試せます。
+5. MCP クライアントやトンネルからプロセスを起動する場合は [stdio と Secure MCP Tunnel](#stdio-と-secure-mcp-tunnel) を使えます。
 
 ## 板の登録
 
@@ -105,6 +106,58 @@ mkdir -m 0700 -p "$XDG_RUNTIME_DIR/threadpaste-web" "$XDG_RUNTIME_DIR/threadpast
 ```
 
 異常終了後に手動起動で `address already in use` が出たら、プロセスを停止し、`ss -xlpn` でその絶対パスが待受中でないことを確認します。停止を確認できた自分の古いソケットだけを取り除いてから再起動します。起動時の一括削除は稼働中の別プロセスとの二重起動を招きます。下のユニットでは一時ディレクトリの管理を systemd に任せます。
+
+## stdio と Secure MCP Tunnel
+
+`-mcp-stdio` は Go の実行ファイルで標準入出力を使います。TCP や Unix ソケットの待受、HTTP プロキシ、OAuth トークンは不要です。**このプロセスに接続できる人は対象の板で投稿、返信、設定変更ができます。** トンネルの利用者を管理人本人に限定し、別の権限には別プロセスを用意してください。HTTP 側の接続元制限や OAuth は stdio に適用されません。
+
+### 一時的な板で試す
+
+[ビルド手順](../README.md#ローカルで試す) の実行ファイルを使います。リポジトリのルートで以下を実行すると、既存の投稿に触れずに板別プロファイルの起動と正常終了を確認できます。`/dev/null` はここで標準入力をすぐに閉じるためにだけ使います。
+
+```sh
+(
+  set -eu
+  umask 077
+  lab=$(mktemp -d /tmp/threadpaste-stdio.XXXXXXXX)
+  trap 'rm -rf -- "$lab"' EXIT
+  install -m 600 deploy/stdio-board.example.json "$lab/boards.json"
+  XDG_STATE_HOME="$lab/state" "$HOME/threadpaste" -mcp-stdio -boards "$lab/boards.json" </dev/null
+  test -s "$lab/state/threadpaste/boards/alpha/board.db"
+)
+```
+
+### 継続して使う
+
+1. Web と同じ OS ユーザーで、専用ディレクトリ（0700）に JSON（0600）を作ります。[板別の例](stdio-board.example.json) は `admin_stdio` を `"board"` にして 1 件だけ指定します。[全板用の例](stdio.example.json) は `"all"` で、`boards` に挙げた板だけを管理します。ディスク上のほかの板は自動追加されません。
+2. 既存の板には Web 側と同じ `id` と `name` を使います。`web_hosts`、`admin_host`、`admin_all`、板別 HTTP の `admin: true` は指定しません。HTTP 用の設定もトークンも変更せずに併用できます。
+3. 板ごとの DB は `$XDG_STATE_HOME/threadpaste/boards/<id>/board.db` です。未指定の場合の基準は `$HOME/.local/state` です。既存の板に接続するときは、[全板用の例](stdio.example.json) と同様に最上位で `"require_existing": true` を指定します。板別にも指定できます。DB が未作成、未初期化、別の板の場合は起動せず、既存の DB の初期化や移行も行いません。省略時は必要に応じて空の板を作成します。単独起動の `-db` は [移行手順](#既存の単一板を移す) を確認してください。
+
+`mcpServers` 形式のクライアントでは次のように登録します。`/home/operator` は実際の絶対パスに置き換えます。標準出力には MCP の JSON-RPC だけを送ります。
+
+```json
+{
+  "mcpServers": {
+    "threadpaste": {
+      "command": "/home/operator/threadpaste",
+      "args": ["-mcp-stdio", "-boards", "/home/operator/.config/threadpaste-stdio/boards.json"],
+      "env": {"XDG_STATE_HOME": "/home/operator/.local/state"}
+    }
+  }
+}
+```
+
+[Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) の `tunnel-client` なら、以下のような起動スクリプトを所有者専用（0700）で保存し、`--mcp-command` にその絶対パスを指定します。これは既存の `alpha` だけに接続する例です。専用の設定で `"admin_stdio": "board"` と `"require_existing": true` を指定してください。
+
+```sh
+#!/bin/sh
+set -eu
+umask 077
+export XDG_STATE_HOME=/home/operator/.local/state
+exec /home/operator/threadpaste -mcp-stdio -boards /home/operator/.config/threadpaste-stdio/boards.json
+```
+
+`tools/list` で板別なら 8 件、全板用なら 10 件を確認します。[接続時の最初の照会](../MCP.md#stdio) で板 ID、件数やお知らせを確認してから操作してください。書き込みを伴う検証には [一時 DB の結合試験](../MCP.md#本番に書き込まずに試す) が使えます。[統合チュートリアル](https://github.com/TakashiSasaki/caddy-directory/blob/main/docs/integration.ja.md) の `--check-tunnel` は登録済みのトンネルを使わず、ローカルの `tunnel-client dev proxy` 経由で両方の権限を試します。
 
 ## Web と管理 MCP を分離して設置する
 

@@ -12,6 +12,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+const maxOperatorRequest = 256 << 10
+
 // The operator catalog only has board operations. No user-selected database,
 // arbitrary SQL, external fetch, account management, or deletion.
 type operatorCatalog struct {

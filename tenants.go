@@ -17,11 +17,13 @@ import (
 )
 
 // The operator keeps the routing table outside the repository and the DBs.
-// A public hostname is optional. An omitted hostname never enables a board.
+// A missing HTTP hostname never implicitly enables local administration.
 type directory struct {
-	AdminHost string     `json:"admin_host"`
-	AdminAll  *allAccess `json:"admin_all,omitempty"`
-	Boards    []tenant   `json:"boards"`
+	AdminHost       string     `json:"admin_host,omitempty"`
+	AdminAll        *allAccess `json:"admin_all,omitempty"`
+	AdminStdio      string     `json:"admin_stdio,omitempty"`
+	RequireExisting bool       `json:"require_existing,omitempty"`
+	Boards          []tenant   `json:"boards"`
 }
 
 type tenant struct {
@@ -78,6 +80,17 @@ func loadDirectory(path string) (directory, error) {
 	if d.AdminAll != nil && (d.AdminHost == "" || !d.AdminAll.valid()) {
 		return d, errors.New("admin_all needs an admin host and explicit loopback or OAuth access")
 	}
+	if d.RequireExisting && d.AdminStdio == "" {
+		return d, errors.New("require_existing is only for stdio")
+	}
+	if d.AdminStdio != "" {
+		if d.AdminHost != "" || d.AdminAll != nil {
+			return d, errors.New("use separate stdio and HTTP board configurations")
+		}
+		if d.AdminStdio != "all" && !(d.AdminStdio == "board" && len(d.Boards) == 1) {
+			return d, errors.New("admin_stdio must be all or board (exactly one board)")
+		}
+	}
 	ids := map[string]bool{}
 	hosts := map[string]bool{d.AdminHost: true}
 	for i := range d.Boards {
@@ -86,10 +99,13 @@ func loadDirectory(path string) (directory, error) {
 			t.WebHosts = append(t.WebHosts, t.WebHost)
 			t.WebHost = ""
 		}
+		if d.AdminStdio != "" && (t.Admin || len(t.WebHosts) != 0 || t.SVGIcon || len(t.PWAHosts) != 0) {
+			return d, errors.New("stdio board entries cannot enable web or HTTP access")
+		}
 		if !tenantID.MatchString(t.ID) || ids[t.ID] ||
 			t.Name == "" || !labelOK(t.Name, 48) || !labelOK(t.Subtitle, 48) ||
 			!labelOK(t.Tagline, 100) || !labelOK(t.Mark, 2) ||
-			t.Admin && d.AdminHost == "" || !t.Admin && d.AdminAll == nil && len(t.WebHosts) == 0 {
+			t.Admin && d.AdminHost == "" || !t.Admin && d.AdminAll == nil && d.AdminStdio == "" && len(t.WebHosts) == 0 {
 			return d, fmt.Errorf("invalid or conflicting board at position %d", i+1)
 		}
 		ids[t.ID] = true
@@ -108,23 +124,48 @@ func loadDirectory(path string) (directory, error) {
 	return d, nil
 }
 
-// Only configured IDs are ever used as paths. Each board gets its own
-// database, WAL, search index, connection pool and independent token.
+// Only IDs validated by loadDirectory are used as paths. Web and both MCP
+// transports share the same storage and board identity checks.
+func openConfiguredBoard(root string, t tenant, requireExisting bool) (*board, error) {
+	dir := filepath.Join(root, t.ID)
+	for _, path := range []string{root, dir} {
+		if (!requireExisting && os.MkdirAll(path, 0700) != nil) || !privateDirectory(path) {
+			return nil, errors.New("board state directories must be absolute and owner-only (0700)")
+		}
+	}
+	path := filepath.Join(dir, "board.db")
+	if requireExisting {
+		st, err := os.Lstat(path)
+		if err != nil || !ownedPrivate(st, 0600) || st.Size() == 0 {
+			return nil, errors.New("expected an existing owner-only board database (0600)")
+		}
+		return openTenantStore(path, t, true)
+	}
+	if !privateDatabase(path) {
+		return nil, errors.New("need an owner-only regular database (0600)")
+	}
+	return openTenant(path, t)
+}
+
+func (all managedBoards) close() {
+	for _, b := range all {
+		b.Close()
+	}
+}
+
 func openTenants(config, root string, admin bool) (http.Handler, func(), error) {
 	d, err := loadDirectory(config)
 	if err != nil {
 		return nil, nil, err
 	}
-	var opened []*board
-	closeAll := func() {
-		for _, b := range opened {
-			b.Close()
-		}
+	if d.AdminStdio != "" {
+		return nil, nil, errors.New("a stdio configuration requires -mcp-stdio")
 	}
+	var opened managedBoards
 	ready := false
 	defer func() {
 		if !ready {
-			closeAll()
+			opened.close()
 		}
 	}()
 	routes := map[string]http.Handler{}
@@ -145,17 +186,7 @@ func openTenants(config, root string, admin bool) (http.Handler, func(), error) 
 				return nil, nil, fmt.Errorf("board %d: %w", i+1, err)
 			}
 		}
-		dir := filepath.Join(root, t.ID)
-		for _, path := range []string{root, dir} {
-			if os.MkdirAll(path, 0700) != nil || !privateDirectory(path) {
-				return nil, nil, errors.New("board state directories must be absolute and owner-only (0700)")
-			}
-		}
-		path := filepath.Join(dir, "board.db")
-		if !privateDatabase(path) {
-			return nil, nil, fmt.Errorf("board %d needs an owner-only regular database (0600)", i+1)
-		}
-		b, err := openTenant(path, t)
+		b, err := openConfiguredBoard(root, t, false)
 		if err != nil {
 			return nil, nil, fmt.Errorf("open board %d: %w", i+1, err)
 		}
@@ -190,7 +221,7 @@ func openTenants(config, root string, admin bool) (http.Handler, func(), error) 
 			return
 		}
 		h.ServeHTTP(w, r)
-	}), closeAll, nil
+	}), opened.close, nil
 }
 
 // Create new files with private permissions even before SQLite opens them.

@@ -1,0 +1,6 @@
+{
+  "admin_stdio": "board",
+  "boards": [
+    {"id": "alpha", "name": "一行掲示板"}
+  ]
+}

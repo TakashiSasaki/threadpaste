@@ -79,28 +79,51 @@ func openBoard(filename string) (*board, error) {
 }
 
 func openTenant(filename string, t tenant) (*board, error) {
+	return openTenantStore(filename, t, false)
+}
+
+func openTenantStore(filename string, t tenant, requireExisting bool) (*board, error) {
 	full, err := filepath.Abs(filename)
 	if err != nil {
 		return nil, err
 	}
 	u := url.URL{Scheme: "file", Path: full}
-	db, err := sql.Open("sqlite", u.String()+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_txlock=immediate")
+	opts := "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate"
+	if requireExisting {
+		opts += "&mode=rw"
+	} else {
+		opts += "&_pragma=journal_mode(WAL)"
+	}
+	db, err := sql.Open("sqlite", u.String()+"?"+opts)
 	if err != nil {
 		return nil, err
 	}
 	// Only one transaction can write to a SQLite database at a time.
 	db.SetMaxOpenConns(1)
-	if _, err = db.Exec(schema); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("initialize board: %w", err)
-	}
-	if err = initControls(db, t.ID); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("initialize board controls: %w", err)
-	}
-	if err = initSearch(db); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("initialize search index: %w", err)
+	if requireExisting {
+		// An operator attaching to a live board must not create, adopt,
+		// migrate or rebuild a database just by connecting.
+		var key string
+		err = db.QueryRow(`SELECT board_key FROM board_settings WHERE id=1
+			AND (SELECT user_version FROM pragma_user_version)=1
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE name='search_v2')`).Scan(&key)
+		if err != nil || key != t.ID {
+			db.Close()
+			return nil, errors.New("expected an initialized database for this board ID")
+		}
+	} else {
+		if _, err = db.Exec(schema); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("initialize board: %w", err)
+		}
+		if err = initControls(db, t.ID); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("initialize board controls: %w", err)
+		}
+		if err = initSearch(db); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("initialize search index: %w", err)
+		}
 	}
 	read, err := sql.Open("sqlite", u.String()+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)&_pragma=cache_size(-1024)")
 	if err != nil {

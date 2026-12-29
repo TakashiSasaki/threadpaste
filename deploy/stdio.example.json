@@ -1,0 +1,7 @@
+{
+  "admin_stdio": "all",
+  "require_existing": true,
+  "boards": [
+    {"id": "alpha", "name": "一行掲示板"}
+  ]
+}

@@ -98,7 +98,7 @@ func operatorHTTP(host, path string, s *mcp.Server, authorize func(http.Response
 		r.Header.Del("Authorization")
 		r.Header.Del("Cookie")
 		r.Header.Del("X-Threadpaste-Peer")
-		r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+		r.Body = http.MaxBytesReader(w, r.Body, maxOperatorRequest)
 		backend.ServeHTTP(&privateResponse{ResponseWriter: w}, r)
 	})
 }

@@ -76,9 +76,16 @@ func run() error {
 	address := flag.String("listen", "127.0.0.1:18787", "loopback address")
 	socket := flag.String("socket", "", "Unix socket path instead of TCP")
 	adminSocket := flag.String("mcp-socket", "", "private Unix socket for the admin MCP server only")
+	stdio := flag.Bool("mcp-stdio", false, "serve admin MCP over stdin/stdout using a dedicated -boards configuration")
 	config := flag.String("boards", "", "private JSON configuration for one or more boards")
 	showVersion := flag.Bool("version", false, "print build revision")
 	flag.Parse()
+	explicit := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+	if explicit["mcp-stdio"] && (!*stdio || *config == "" || explicit["listen"] || explicit["socket"] ||
+		explicit["mcp-socket"] || explicit["db"] || explicit["version"]) {
+		return errors.New("use -mcp-stdio with only -boards and an explicit stdio configuration")
+	}
 	if *showVersion {
 		fmt.Println("threadpaste", version())
 		return nil
@@ -89,11 +96,15 @@ func run() error {
 	if *dbPath == "" {
 		return errors.New("set -db or provide HOME or XDG_STATE_HOME")
 	}
-	explicit := map[string]bool{}
-	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 	operator := explicit["mcp-socket"]
 	if explicit["boards"] && (*config == "" || explicit["db"]) {
 		return errors.New("use -boards with a configuration file and without -db")
+	}
+	root := filepath.Join(filepath.Dir(*dbPath), "boards")
+	if *stdio {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runStdio(ctx, *config, root)
 	}
 	role := "web"
 	if operator {
@@ -105,7 +116,6 @@ func run() error {
 	}
 	var handler http.Handler
 	if *config != "" {
-		root := filepath.Join(filepath.Dir(*dbPath), "boards")
 		h, closeAll, err := openTenants(*config, root, operator)
 		if err != nil {
 			return err

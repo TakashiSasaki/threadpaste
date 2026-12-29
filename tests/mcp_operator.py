@@ -1,4 +1,4 @@
-"""Test two boards with the Python MCP client and disposable Unix sockets."""
+"""Compare stdio and HTTP against the same two disposable boards."""
 
 import asyncio
 from contextlib import contextmanager
@@ -12,6 +12,7 @@ import tempfile
 
 import mcp
 from mcp import ClientSession
+from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.client.streamable_http import streamable_http_client
 
 # v2 switched transports and renamed the exception. Both clients still
@@ -55,7 +56,8 @@ async def exercise(sock, board, token, first):
             async with ClientSession(rx, tx) as session:
                 info = await session.initialize()
                 assert wire(info)["serverInfo"]["name"] == "threadpaste-" + board
-                assert len((await session.list_tools()).tools) == 8
+                tools = (await session.list_tools()).tools
+                assert len(tools) == 8
 
                 async def call(tool, **fields):
                     result = wire(await session.call_tool(tool, fields))
@@ -87,6 +89,7 @@ async def exercise(sock, board, token, first):
                 assert (await call("search_posts", query=other))["total"] == 0
                 denied = await http.post("http://admin.example/bbs/" + other + "/mcp", json={})
                 assert denied.status_code == 401
+                return tools
 
 
 async def all_boards(sock):
@@ -137,6 +140,61 @@ async def all_boards(sock):
                     assert reply["permalink"] == "/p/1#r2"
                 for b in (await call("list_boards"))["boards"]:
                     assert b["threads"] == b["replies"] == 1
+                return tools
+
+
+def catalog(tools):
+    result = {}
+    for entry in tools:
+        item = wire(entry)
+        # Only HTTP advertises its OAuth or loopback authentication schemes.
+        meta = item.pop("_meta", None) or {}
+        meta.pop("securitySchemes", None)
+        assert not meta and entry.name not in result
+        result[entry.name] = item
+    return result
+
+
+async def compare_stdio(binary, root, config, http_tools, scoped):
+    params = StdioServerParameters(command=binary, args=["-mcp-stdio", "-boards", str(config)],
+                                   env={"XDG_STATE_HOME": str(root)})
+    async with stdio_client(params) as (rx, tx):
+        async with ClientSession(rx, tx) as session:
+            info = wire(await session.initialize())["serverInfo"]
+            assert info["name"] == ("threadpaste-alpha" if scoped else "threadpaste-admin")
+            tools = (await session.list_tools()).tools
+            assert catalog(tools) == catalog(http_tools)
+            dest = {} if scoped else {"board_id": "alpha"}
+
+            async def call(name, **args):
+                result = wire(await session.call_tool(name, args))
+                assert not result["isError"], name
+                return result["structuredContent"]
+
+            if not scoped:
+                assert [b["board_id"] for b in (await call("list_boards"))["boards"]] == ["alpha", "beta"]
+            # A scoped caller cannot switch boards. The all-board caller
+            # cannot access a board outside its configuration.
+            try:
+                bad = await session.call_tool("board_status", {"board_id": "beta" if scoped else "missing"})
+            except MCPError as err:
+                assert err.error.code == -32602
+            else:
+                assert wire(bad)["isError"]
+            # Replay an HTTP publication over stdio. It must not add a copy.
+            post = await call("post_as_admin", **dest, request_id="board-0001", body="alpha の記録")
+            assert post["permalink"] == "/p/1#r1"
+            row = await call("board_status", **dest)
+            assert row["board_id"] == "alpha" and row["threads"] == row["replies"] == 1
+            assert (await call("search_posts", **dest, query="beta"))["total"] == 0
+            # Commit a real settings change on this disposable DB. The other
+            # stdio process must observe it and restore it for the web check.
+            before, after = "alpha の案内", "一時的なお知らせ"
+            if scoped:
+                before, after = after, before
+            assert row["settings"]["notice"] == before
+            await call("set_board", **dest, notice=after)
+            assert (await call("board_status", **dest))["settings"]["notice"] == after
 
 
 async def main(binary):
@@ -156,16 +214,29 @@ async def main(binary):
         env = dict(os.environ, XDG_STATE_HOME=str(root))
         configs = ["-boards", root / "boards.json"]
         operator = ["-mcp-socket", root / "admin.sock"]
-        for invalid in [operator, configs + operator + ["-listen", "127.0.0.1:0"],
+        profiles = {}
+        for mode, ids in (("all", tokens), ("board", ["alpha"])):
+            path = root / (mode + ".json")
+            with path.open("x") as f:
+                os.fchmod(f.fileno(), 0o600)
+                json.dump({"admin_stdio": mode, "require_existing": True,
+                           "boards": [{"id": k, "name": k} for k in ids]}, f)
+            profiles[mode] = path
+        stdio = ["-mcp-stdio", "-boards", profiles["all"]]
+        for invalid in [operator, stdio, configs + operator + ["-listen", "127.0.0.1:0"],
                         configs + operator + ["-socket", root / "web.sock"],
-                        configs + ["-db", root / "other.db"]]:
-            p = subprocess.run([binary, *invalid], env=env, timeout=5, capture_output=True)
-            assert p.returncode != 0 and b"listening on " not in p.stderr
+                        configs + ["-db", root / "other.db"], ["-mcp-stdio"], configs + ["-mcp-stdio"],
+                        stdio + operator, stdio + ["-listen", "127.0.0.1:0"], stdio + ["-socket", root / "web.sock"],
+                        stdio + ["-db", root / "other.db"], stdio + ["-version"], ["-boards", profiles["board"]]]:
+            p = subprocess.run([binary, *invalid], env=env, timeout=5, capture_output=True, input=b"")
+            assert p.returncode != 0 and b"listening on " not in p.stderr and not p.stdout
         assert not (root / "threadpaste").exists()
         for first in [True, False]:
             with serve(binary, root, "mcp-socket") as op, serve(binary, root, "socket") as web:
-                await asyncio.gather(*(exercise(op, key, tok, first) for key, tok in tokens.items()))
-                await all_boards(op)
+                scoped = await asyncio.gather(*(exercise(op, key, tok, first) for key, tok in tokens.items()))
+                shared = await all_boards(op)
+                await compare_stdio(binary, root, profiles["all"], shared, False)
+                await compare_stdio(binary, root, profiles["board"], scoped[0], True)
                 async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=web), trust_env=False) as http:
                     for board in config["boards"]:
                         for host in board["web_hosts"]:
@@ -175,7 +246,15 @@ async def main(binary):
                             assert all(k not in res.text for k in tokens if k != board["name"])
                     assert (await http.get("http://unknown.example/")).status_code == 404
                     assert (await http.post("http://alpha.example/bbs/alpha/mcp")).status_code == 404
-    print("Two boards, four hostnames, ten shared and eight scoped tools, separate tokens, web isolation and restart OK.")
+        p = subprocess.run([binary, *stdio], env=env, timeout=5, capture_output=True, input=b"")
+        assert p.returncode == 0 and not p.stdout and not p.stderr
+        # A complete JSON-RPC request verifies the byte limit independently of malformed JSON.
+        oversized = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping",
+                                "params": {"_meta": {"test": "private-marker" + "x" * (256 << 10)}}})
+        for bad in (b"private-marker\n", oversized.encode() + b"\n"):
+            p = subprocess.run([binary, *stdio], env=env, timeout=5, capture_output=True, input=bad)
+            assert p.returncode != 0 and not p.stdout and b"private-marker" not in p.stderr
+    print("PASS HTTP and stdio, ten shared and eight scoped tools, isolation, replay, restart, EOF and bad frames.")
 
 
 if __name__ == "__main__":

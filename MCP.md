@@ -1,12 +1,25 @@
 # Threadpaste の管理 MCP サーバー
 
-Threadpaste は管理人専用の MCP（Model Context Protocol）サーバーを備えています。エージェントから全板共通の `/mcp` に接続すると、**閲覧・検索 6 種類、設定変更 2 種類、管理人としての投稿・返信 2 種類** のツールを使えます。
+Threadpaste は管理人専用の MCP（Model Context Protocol）サーバーを備えています。全板用の HTTPS（`/mcp`）または stdio（`admin_stdio: "all"`）に接続すると、**閲覧・検索 6 種類、設定変更 2 種類、管理人としての投稿・返信 2 種類** のツールを使えます。
 
 たとえば「本文に『ぬるぽ』を含むスレを探して、最初のレスも見せて」と頼めます。エージェントは `search_all_boards` でスレを探し、レスがあれば、その `board_id`、`thread_id`、`number: 2` を `read_entry` に渡して最初のレスを読みます。スレの本文は 1 番、レスは 2 番からです。
 
 ## 接続と確認
 
-Web と管理 MCP は同じ実行ファイルを別々のプロセスで起動し、板ごとに同じ SQLite ファイルを使います。管理プロセスは `-boards` と `-mcp-socket` で起動します。[設置手順](deploy/README.md) に、板の登録、トークンの生成、管理用 Unix ソケットと接続元を制限する HTTPS プロキシの設定例があります。
+Web と管理 MCP は同じ実行ファイルを別々のプロセスで起動し、板ごとに同じ SQLite ファイルを使います。stdio と HTTPS は同時に別プロセスで利用できます。
+
+### stdio
+
+`threadpaste -mcp-stdio -boards /absolute/path/to/boards.json` を MCP クライアントやトンネルから起動します。事前に [stdio 専用の設定](deploy/README.md#stdio-と-secure-mcp-tunnel) を用意します。Web や HTTPS の設定を渡しても起動できません。親プロセスが持つ権限がそのまま使われます。接続できる人は対象の板で設定変更や管理人投稿ができます。
+
+| `admin_stdio` | 対象 | 最初に呼ぶツール | 板ごとの操作 |
+| --- | --- | --- | --- |
+| `"board"` | 指定した 1 板、8 ツール | `board_status` に `{}` | 以下の例から `board_id` を取り除く |
+| `"all"` | ファイルに列挙した板、10 ツール | `list_boards` に `{}` | 対象が 1 板でも `board_id` を指定 |
+
+### Streamable HTTP
+
+HTTPS の管理プロセスは `-boards` と `-mcp-socket` で起動します。[設置手順](deploy/README.md) に、板の登録、トークンの生成、管理用 Unix ソケットと接続元を制限する HTTPS プロキシの設定例があります。
 
 1. MCP クライアントで **Streamable HTTP** を選び、管理 URL（例 `https://admin.example/mcp`）を指定します。公開用の掲示板 URL では管理できません。
 2. 許可された接続元から OAuth で管理人本人として認可します。必要なスコープは `threadpaste:admin`、対象リソースは末尾にスラッシュを付けない管理 URL です。クライアントは HTTP 401 の `WWW-Authenticate` から認可サーバーを発見できます。
@@ -65,7 +78,9 @@ Web と管理 MCP は同じ実行ファイルを別々のプロセスで起動�
 
 ## 接続できないとき
 
-管理 MCP はステートレスで、HTTP POST でリクエストを受け、結果を JSON で返します。[全板用](deploy/admin-all.caddy) または [板別](deploy/admin.caddy) のプロキシ設定例 を使う場合は、次の点を確認してください。
+stdio は実行ファイルと設定ファイルの絶対パス、ファイルの所有者とモード、`XDG_STATE_HOME` を確認します。クライアントが標準入力を閉じると終了します。起動スクリプトで標準出力に挨拶や診断を出さないでください。設定変更後は子プロセスを再起動し、`tools/list` を更新します。
+
+HTTP 版はステートレスで、POST でリクエストを受け、結果を JSON で返します。[全板用](deploy/admin-all.caddy) または [板別](deploy/admin.caddy) のプロキシ設定例 を使う場合は、次の点を確認してください。
 
 | HTTP 応答 | 確認する項目 |
 | --- | --- |
@@ -84,4 +99,4 @@ Web と管理 MCP は同じ実行ファイルを別々のプロセスで起動�
 python -IB tests/mcp_operator.py "$HOME/threadpaste"
 ```
 
-[このテスト](tests/mcp_operator.py) は一時ディレクトリに 2 つの板と専用トークンを作り、Unix ソケット経由で全板用 10 ツールと板別 8 ツール、板の分離、再起動後の状態を確認します。実装は [全板用](operator_all.go)、[板別](operator.go)、[認証](operator_access.go)、[OAuth 検証](operator_oauth.go)、[HTTP 処理](operator_http.go)、[板ごとの経路設定](tenants.go) にあります。
+[このテスト](tests/mcp_operator.py) は一時ディレクトリに 2 つの板と専用トークンを作り、Unix ソケット経由の HTTP と stdio で全板用 10 ツールと板別 8 ツールを比較します。板の分離、HTTP の投稿を同じ ID で stdio から再送したときの重複防止、再起動後の状態、正常終了も確認します。実装は [全板用](operator_all.go)、[板別](operator.go)、[認証](operator_access.go)、[OAuth 検証](operator_oauth.go)、[HTTP 処理](operator_http.go)、[stdio 処理](operator_stdio.go)、[板ごとの経路設定](tenants.go) にあります。
