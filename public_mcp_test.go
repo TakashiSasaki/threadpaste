@@ -30,7 +30,7 @@ func TestPublicCatalogAndBoardIsolation(t *testing.T) {
 	}
 	catalog := rpc(t, h, mcpPath, home, "tools/list", arguments{}, 200, nil)
 	all := catalog["tools"].([]any)
-	want := map[string]bool{"board_status": true, "list_threads": true, "search_posts": true, "read_entry": true, "create_thread": false, "reply": false}
+	want := map[string]bool{"list_boards": true, "board_status": true, "list_threads": true, "search_posts": true, "read_entry": true, "create_thread": false, "reply": false}
 	for _, item := range all {
 		tool := item.(arguments)
 		name := tool["name"].(string)
@@ -49,7 +49,7 @@ func TestPublicCatalogAndBoardIsolation(t *testing.T) {
 		t.Fatal(want)
 	}
 	raw, _ := json.Marshal([]any{first, catalog})
-	for _, private := range []string{"board_id", "set_board", "set_thread", "as_admin", "list_boards", "search_all_boards", "securitySchemes", "admin.example", "two.example", "mirror.example", "fake", "oauth"} {
+	for _, private := range []string{"board_id", "set_board", "set_thread", "as_admin", "search_all_boards", "securitySchemes", "admin.example", "two.example", "mirror.example", "fake", "oauth"} {
 		if bytes.Contains(raw, []byte(private)) {
 			t.Fatalf("private marker %q", private)
 		}
@@ -156,7 +156,7 @@ func TestPublicRejectsAdminAndExtraFields(t *testing.T) {
 		case "post_as_admin":
 			fields = arguments{"request_id": "should-never-work", "body": "no"}
 		case "list_boards":
-			fields = arguments{}
+			fields = arguments{"board_id": "b"}
 		}
 		data, _ := json.Marshal(arguments{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": arguments{"name": name, "arguments": fields}})
 		req := httptest.NewRequest("POST", "https://one.example/mcp", bytes.NewReader(data))

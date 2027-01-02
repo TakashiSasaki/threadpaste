@@ -67,6 +67,22 @@
 {{end}}
 
 {{define "index"}}
+{{if gt (len .Boards) 1}}
+<nav class="board-list" aria-labelledby="board-list-title">
+  <h2 id="board-list-title">板一覧 <span>{{len .Boards}}</span></h2>
+  <ul>
+  {{range .Boards}}
+    <li>
+      <a href="{{if .Current}}/{{else}}{{.URL}}{{end}}" rel="noreferrer"{{if .Current}} aria-current="page"{{end}}>
+        <span class="board-name">{{.Name}}</span>
+        {{with .Subtitle}}<span class="board-subtitle">{{.}}</span>{{end}}
+        {{if .Current}}<span class="here">現在の板</span>{{else}}<span aria-hidden="true" class="arrow">→</span>{{end}}
+      </a>
+    </li>
+  {{end}}
+  </ul>
+</nav>
+{{end}}
 <div class="heading">
   <h1>スレッド一覧</h1>
   <nav class="sort" aria-label="並び順">

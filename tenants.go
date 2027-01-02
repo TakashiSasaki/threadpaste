@@ -19,6 +19,7 @@ import (
 // The operator keeps the routing table outside the repository and the DBs.
 // An explicit, separate configuration selects the local admin catalog.
 type directory struct {
+	PublicBoardList bool     `json:"public_board_list,omitempty"`
 	AdminLocal      string   `json:"admin_local,omitempty"`
 	AdminStdio      string   `json:"admin_stdio,omitempty"`
 	RequireExisting bool     `json:"require_existing,omitempty"`
@@ -80,6 +81,9 @@ func loadDirectory(path string) (directory, error) {
 	}
 	if scope != "" && scope != "all" && !(scope == "board" && len(d.Boards) == 1) {
 		return d, errors.New("admin scope must be all or board (exactly one board)")
+	}
+	if scope != "" && d.PublicBoardList {
+		return d, errors.New("public_board_list is only for a web configuration")
 	}
 	if scope == "" && d.RequireExisting {
 		return d, errors.New("require_existing is only for local administration")
@@ -154,6 +158,7 @@ func openTenants(config, root string) (http.Handler, func(), error) {
 	if d.AdminStdio != "" || d.AdminLocal != "" {
 		return nil, nil, errors.New("web requires a dedicated configuration with public hosts")
 	}
+	index := d.boardIndex()
 	var opened managedBoards
 	routes := map[string]http.Handler{}
 	for i, t := range d.Boards {
@@ -185,10 +190,14 @@ func openTenants(config, root string) (http.Handler, func(), error) {
 		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := routes[strings.ToLower(r.Host)]
+		host := strings.ToLower(r.Host)
+		h := routes[host]
 		if h == nil {
 			http.NotFound(w, r)
 			return
+		}
+		if d.PublicBoardList && (r.URL.Path == "/" || r.URL.Path == mcpPath) {
+			r = index.attach(r, host)
 		}
 		h.ServeHTTP(w, r)
 	}), opened.close, nil

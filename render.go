@@ -102,6 +102,7 @@ func references(id int64, c comment) []fragment {
 
 type view struct {
 	Brand                     tenant
+	Boards                    []publicBoard
 	PWA                       bool
 	Settings                  settings
 	Closed                    bool

@@ -102,6 +102,9 @@ func (b *board) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := view{Screen: "index", Title: "投稿一覧", Page: page, Items: items, Newest: newest}
+	if page == 1 {
+		v.Boards = b.publicBoards(r.Context())
+	}
 	href := func(n int) string {
 		link := "/?page=" + strconv.Itoa(n)
 		if newest {

@@ -59,6 +59,24 @@ h2{font-size:21px}
 .sort a:hover{color:var(--deep)}
 .sort a[aria-current]{background:var(--paper);box-shadow:0 1px 3px #15352319;color:var(--accent);font-weight:700}
 .paper{background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 3px #24342f04}
+.board-list{margin-bottom:28px}
+.board-list h2{display:flex;align-items:baseline;gap:9px;font-size:18px;color:var(--deep)}
+.board-list h2 span{font:14px var(--mono);color:var(--muted)}
+.board-list ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:10px;margin:10px 0 0;padding:0;list-style:none}
+.board-list li{min-width:0}
+.board-list a{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:center;align-items:center;
+  gap:2px 12px;height:100%;min-height:54px;padding:12px 16px;line-height:1.5;
+  color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:10px
+}
+.board-list a[aria-current]{border-color:var(--accent);background:var(--soft);color:var(--deep)}
+.board-list a:hover{border-color:var(--accent);text-decoration:none}
+.board-list a:hover .board-name{text-decoration:underline}
+.board-name{font-weight:700}
+.board-subtitle{grid-column:1;color:var(--muted);font-size:13px}
+.board-list .arrow,.board-list .here{grid-column:2;grid-row:1 / span 2;color:var(--accent);font-weight:700}
+.board-list .arrow{font-size:20px;line-height:1}
+.board-list .here{font-size:12px;white-space:nowrap}
 .list{padding:0;list-style:none;margin:0}
 .row{display:flex;align-items:center;gap:12px;padding:0 26px}
 .row+.row,.reply+.reply{border-top:1px solid var(--line)}

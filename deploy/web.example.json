@@ -1,4 +1,5 @@
 {
+  "public_board_list": true,
   "boards": [
     {
       "id": "alpha",

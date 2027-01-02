@@ -14,7 +14,7 @@ ORIGIN = "https://mcp.example"
 FILES = {"/": "index.html", "/style.css": "style.css", "/site.js": "site.js",
          "/favicon.svg": "favicon.svg"}
 WIDTHS = (320, 360, 375, 390, 480, 620, 621, 768, 800, 801, 960, 1000, 1001, 1200, 1440)
-TOOLS = {"board_status", "list_threads", "read_entry", "search_posts", "create_thread", "reply"}
+TOOLS = {"list_boards", "board_status", "list_threads", "read_entry", "search_posts", "create_thread", "reply"}
 
 
 def layout(page, width):

@@ -1,15 +1,20 @@
 """Exercise actual Chromium WebMCP and the draft registration shape on disposable boards."""
 
+from functools import partial
+from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
 import runpy
+import socket
 import sys
+import tempfile
+from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
 board = runpy.run_path(str(Path(__file__).with_name("browser.py")))["board"]
-READ = {"board_status", "list_threads", "read_entry", "search_posts"}
+READ = {"list_boards", "board_status", "list_threads", "read_entry", "search_posts"}
 PUBLIC = READ | {"create_thread", "reply"}
 
 
@@ -19,6 +24,15 @@ def rpc(client, base, method, **params):
                     data={"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
     assert r.status == 200 and "www-authenticate" not in r.headers and "mcp-session-id" not in r.headers
     return r.json()["result"]
+
+
+def execute_tool(page, tool_name, **fields):
+    value = page.evaluate("""async ([name, args]) => {
+      const manager = document.modelContext;
+      const tool = (await manager.getTools()).find(t => t.name === name);
+      return manager.executeTool(tool, args);
+    }""", [tool_name, fields])
+    return json.loads(value) if isinstance(value, str) else value
 
 
 def native(browser, base):
@@ -32,20 +46,14 @@ def native(browser, base):
     assert page.evaluate("typeof document.modelContext?.getTools") == "function"
     assert page.locator('footer a[href="/mcp/guide/"]').count() == 1
 
-    def execute(tool_name, **fields):
-        value = page.evaluate("""async ([name, args]) => {
-          const manager = document.modelContext;
-          const tool = (await manager.getTools()).find(t => t.name === name);
-          return manager.executeTool(tool, args);
-        }""", [tool_name, fields])
-        return json.loads(value) if isinstance(value, str) else value
+    execute = partial(execute_tool, page)
 
     def check_catalog():
         tools = page.evaluate("""async () => (await document.modelContext.getTools()).map(t => ({
             name: t.name, description: t.description, schema: t.inputSchema, output: t.outputSchema,
             annotations: t.annotations, origin: t.origin
         }))""")
-        assert len(tools) == 6 and {t["name"] for t in tools} == PUBLIC
+        assert len(tools) == len(PUBLIC) and {t["name"] for t in tools} == PUBLIC
         for t in tools:
             name = t["name"]
             assert t["origin"] == base and t["description"] == definitions[name]["description"]
@@ -58,6 +66,10 @@ def native(browser, base):
     definitions = {t["name"]: t for t in rpc(ctx.request, base, "tools/list")["tools"]}
     assert set(definitions) == PUBLIC
     check_catalog()
+    assert not page.locator(".board-list").count()
+    directory = execute("list_boards")
+    assert directory == {"boards": [{"name": "Threadpaste", "current": True, "url": "/", "mcp_url": "/mcp"}]}
+    assert directory == rpc(ctx.request, base, "tools/call", name="list_boards", arguments={})["structuredContent"]
     assert execute("board_status")["threads"] == 0
     assert execute("list_threads")["threads"] == []
     post = {"title": "読書会", "body": "新刊の感想", "format": "markdown",
@@ -78,10 +90,83 @@ def native(browser, base):
     for path in ("/new", "/search", "/p/1", "/"):
         page.goto(base + path)
         check_catalog()
+        assert execute("list_boards") == directory
         assert execute("board_status")["threads"] == 1
     assert not ctx.cookies() and not bad, bad
     ctx.close()
-    print("PASS Chromium", browser.version, "native discovery, six tools on four screens, HTTP replay and errors")
+    print("PASS Chromium", browser.version, "native discovery, seven tools on four screens, HTTP replay and errors")
+
+
+def route_to_board(page, sock, hosts):
+    # Serve real responses from disposable state without requesting DNS or TLS.
+    def forward(route):
+        req = route.request
+        url = urlsplit(req.url)
+        assert url.hostname in hosts, req.url
+        conn = HTTPConnection(url.hostname, timeout=5)
+        try:
+            conn.sock = socket.socket(socket.AF_UNIX)
+            conn.sock.settimeout(5)
+            conn.sock.connect(sock)
+            headers = {k: v for k, v in req.headers.items()
+                       if k in ("accept", "content-type", "origin", "mcp-protocol-version")}
+            path = url.path + ("?" + url.query if url.query else "")
+            conn.request(req.method, path, req.post_data_buffer, {"Host": url.hostname, **headers})
+            res = conn.getresponse()
+            route.fulfill(status=res.status, headers=dict(res.getheaders()), body=res.read())
+        finally:
+            conn.close()
+    page.route("**/*", forward)
+
+
+def multi_board(browser, binary):
+    config = {"public_board_list": True, "boards": [
+        {"id": "alpha", "name": "総合", "subtitle": "今日の話題",
+         "web_hosts": ["alpha.example", "mirror.example", "alpha.onion", "mirror.onion"]},
+        {"id": "books", "name": "読書会", "web_hosts": ["books.example"]},
+        {"id": "music", "name": "音楽", "web_hosts": ["music.onion"]},
+        {"id": "tech", "name": "技術板", "web_hosts": ["tech.example", "tech.onion"]},
+    ]}
+    hosts = {host for t in config["boards"] for host in t["web_hosts"]}
+    serve = runpy.run_path(str(Path(__file__).with_name("mcp_operator.py")))["serve"]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        with (root / "boards.json").open("x") as f:
+            os.fchmod(f.fileno(), 0o600)
+            json.dump(config, f)
+        with serve(binary.resolve(), root) as sock:
+            browse_directory(browser, sock, hosts)
+
+
+def browse_directory(browser, sock, hosts):
+    for enabled, origin, second, other in (
+        (True, "https://mirror.example", "読書会", "https://books.example/"),
+        (False, "http://mirror.onion", "音楽", "http://music.onion/"),
+    ):
+        ctx = browser.new_context(java_script_enabled=enabled, locale="ja-JP", service_workers="block")
+        page = ctx.new_page()
+        route_to_board(page, sock, hosts)
+        page.goto(origin)
+        names = ["総合", second, "技術板"]
+        assert page.locator(".board-name").all_text_contents() == names
+        assert page.locator(".board-list [aria-current]").get_attribute("href") == "/"
+        links = page.locator(".board-list a")
+        assert links.nth(1).get_attribute("href") == other
+        for width in (320, 390, 768, 1024):
+            page.set_viewport_size({"width": width, "height": 800})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert links.evaluate_all("links => links.every(a => a.scrollWidth <= a.clientWidth)")
+        if enabled:
+            rows = execute_tool(page, "list_boards")["boards"]
+            assert [b["name"] for b in rows] == names
+            assert [b["current"] for b in rows] == [True, False, False]
+            assert [b["url"] for b in rows] == ["https://alpha.example/", other, "https://tech.example/"]
+            assert all(b["mcp_url"] == b["url"] + "mcp" and "board_id" not in b for b in rows)
+        links.nth(1).click()
+        assert page.url == other
+        assert page.locator(".board-list [aria-current] .board-name").inner_text() == second
+        ctx.close()
+    print("PASS board navigation, mirrors, narrow layouts, WebMCP and JavaScript-free Onion HTML")
 
 
 def draft(browser, base):
@@ -97,8 +182,10 @@ def draft(browser, base):
         await window.ready;
         const rows = Array.from(window.registered.values(), t => ({name: t.name, ...t.naturalLanguageProperties}));
         const status = await window.registered.get("board_status").execute({}, {signal: new AbortController().signal});
-        return {rows, status, other: await document.modelContext.getTools().then(tools => tools.length)};
+        const list = await window.registered.get("list_boards").execute({});
+        return {rows, status, list, other: await document.modelContext.getTools().then(tools => tools.length)};
     }""")
+    assert result["list"]["boards"][0]["current"]
     assert result["other"] == 0 and result["status"]["threads"] == 1
     assert {r["name"] for r in result["rows"]} == PUBLIC
     for row in result["rows"]:
@@ -116,4 +203,5 @@ if __name__ == "__main__":
                                           "--enable-blink-features=WebMCP,WebMCPTesting"])
         native(browser, base)
         draft(browser, base)
+        multi_board(browser, Path(sys.argv[1]))
         browser.close()

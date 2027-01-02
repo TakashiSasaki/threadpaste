@@ -202,13 +202,19 @@ async def public(http, host):
         async with ClientSession(rx, tx) as session:
             assert wire(await session.initialize())["serverInfo"]["name"] == "threadpaste"
             names = set(catalog((await session.list_tools()).tools))
-            assert names == {"board_status", "list_threads", "read_entry", "search_posts", "create_thread", "reply"}
+            assert names == {"list_boards", "board_status", "list_threads", "read_entry", "search_posts", "create_thread", "reply"}
             board = host.split(".")[0]
             async def call(tool, **fields):
                 result = wire(await session.call_tool(tool, fields))
                 assert not result["isError"], (tool, result["content"])
                 return result["structuredContent"]
 
+            listing = await call("list_boards")
+            assert list(listing) == ["boards"]
+            assert listing["boards"] == [
+                {"name": name, "current": board == name, "url": f"https://{name}.example/",
+                 "mcp_url": f"https://{name}.example/mcp"} for name in ("alpha", "beta")
+            ]
             before = await call("board_status")
             assert "board_id" not in before and before["name"] == board
             assert (await call("read_entry", thread_id=1, number=2))["by_admin"]
@@ -227,7 +233,7 @@ async def main(binary):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         boards = ["alpha", "beta"]
-        config = {"boards": [{"id": key, "name": key, "web_hosts": [key + ".example", key + ".mirror.example"]}
+        config = {"public_board_list": True, "boards": [{"id": key, "name": key, "web_hosts": [key + ".example", key + ".mirror.example"]}
                              for key in boards]}
         with (root / "boards.json").open("x") as f:
             os.fchmod(f.fileno(), 0o600)
@@ -283,7 +289,7 @@ async def main(binary):
         for bad in (b"private-marker\n", oversized.encode() + b"\n"):
             p = subprocess.run([binary, *stdio], env=env, timeout=5, capture_output=True, input=bad)
             assert p.returncode != 0 and not p.stdout and b"private-marker" not in p.stderr
-    print("PASS six public tools, ten/all and eight/board local admin tools, stdio and loopback, isolation, replay, restart, EOF and bad frames.")
+    print("PASS seven public tools, ten/all and eight/board local admin tools, stdio and loopback, isolation, replay, restart, EOF and bad frames.")
 
 
 if __name__ == "__main__":

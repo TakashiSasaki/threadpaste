@@ -81,7 +81,11 @@ def check(binary, tmp, publish):
             shutil.copyfile(ROOT / "landing" / name, tmp / "landing" / name)
     web = tmp / "web"
     web.mkdir()
-    shutil.copyfile(ROOT / "deploy/web.example.json", web / "boards.json")
+    # Apply the documented Onion substitution only to the private config
+    # and the Unix-socket Caddy site. This host never goes through DNS.
+    mirror = "mirror.onion"
+    sample = (ROOT / "deploy/web.example.json").read_text()
+    (web / "boards.json").write_text(sample.replace("mirror.example", mirror))
     shutil.copyfile(ROOT / "landing/favicon.svg", web / "alpha.svg")
     for suffix, size in (("192", 192), ("512", 512), ("maskable", 412)):
         args = ["rsvg-convert", "-w", str(size), "-h", str(size)]
@@ -95,7 +99,6 @@ def check(binary, tmp, publish):
         port = s.getsockname()[1]
     host = "mcp.example"
     board = "alpha.example"
-    mirror = "mirror.example"
     with ExitStack() as stack:
         sock = web / "service.sock"
         stack.enter_context(running([binary, "-boards", web / "boards.json", "-socket", sock], sock.exists))
@@ -111,10 +114,11 @@ def check(binary, tmp, publish):
             if name == "Caddyfile.example":
                 # Keep the mirror on the second listener. Never request a certificate.
                 conf = ("{\n admin off\n auto_https off\n persist_config off\n default_bind 127.0.0.1\n}\n"
-                        + conf.replace(f"{board}, {mirror} {{", f"http://{board}:{port} {{")
+                        + conf.replace(f"{board}, mirror.example {{", f"http://{board}:{port} {{")
                         .replace(f"{host} {{", f"http://{host}:{port} {{"))
                 ready = partial(listening, port)
             else:
+                conf = conf.replace("mirror.example", mirror)
                 ready = (tmp / "mirror.sock").exists
             config = tmp / name
             config.write_text(conf)
@@ -140,7 +144,15 @@ def check(binary, tmp, publish):
             tools = json.loads(request(where, domain, "/mcp", 200, post=True, data=data,
                                        headers=headers))["result"]["tools"]
             assert {tool["name"] for tool in tools} == {
-                "board_status", "list_threads", "read_entry", "search_posts", "create_thread", "reply"}
+                "list_boards", "board_status", "list_threads", "read_entry", "search_posts", "create_thread", "reply"}
+            directory = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                    "params": {"name": "list_boards", "arguments": {}}})
+            result = json.loads(request(where, domain, "/mcp", 200, post=True, data=directory,
+                                        headers=headers))["result"]["structuredContent"]["boards"]
+            assert len(result) == 1 and result[0]["name"] == "一行掲示板" and result[0]["current"]
+            base = "http://mirror.onion/" if domain == mirror else "https://alpha.example/"
+            assert result[0]["url"] == base and result[0]["mcp_url"] == base + "mcp"
+            assert "board_id" not in result[0]
             request(where, domain, "/mcp", 403, post=True, data=data,
                     headers={**headers, "Origin": "https://unrelated.example"})
             for path in ("/bbs/alpha/mcp", "/oauth/mcp", "/ip/mcp", "/mcp/",
