@@ -129,7 +129,9 @@ def check(binary, tmp, publish):
         onion = tmp / "mirror.sock"
         assert onion.stat().st_mode & 0o777 == 0o660
         for where, domain in ((port, board), (onion, mirror)):
-            assert "一行掲示板".encode() in request(where, domain, "/", 200)
+            home = request(where, domain, "/", 200)
+            assert "一行掲示板".encode() in home
+            assert "板一覧".encode() in home and home.count(b'class="board-name"') == 1
             request(where, domain, "/mcp", 405)
             assert "WebMCP".encode() in request(where, domain, "/mcp/guide/", 200)
             request(where, domain, "/webmcp.js", 200)

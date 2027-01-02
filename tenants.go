@@ -24,19 +24,21 @@ type directory struct {
 	AdminStdio      string   `json:"admin_stdio,omitempty"`
 	RequireExisting bool     `json:"require_existing,omitempty"`
 	Boards          []tenant `json:"boards"`
+	index           boardIndex
 }
 
 type tenant struct {
-	ID       string   `json:"id"`
-	WebHost  string   `json:"web_host,omitempty"` // Single-host configurations remain valid.
-	WebHosts []string `json:"web_hosts,omitempty"`
-	MCPHosts []string `json:"mcp_hosts,omitempty"` // Optional MCP-only aliases for this board.
-	Name     string   `json:"name"`
-	Subtitle string   `json:"subtitle,omitempty"`
-	Tagline  string   `json:"tagline,omitempty"`
-	Mark     string   `json:"mark,omitempty"`
-	SVGIcon  bool     `json:"svg_icon,omitempty"`
-	PWAHosts []string `json:"pwa_hosts,omitempty"`
+	ID       string            `json:"id"`
+	WebHost  string            `json:"web_host,omitempty"` // Single-host configurations remain valid.
+	WebHosts []string          `json:"web_hosts,omitempty"`
+	MCPHosts []string          `json:"mcp_hosts,omitempty"` // Optional MCP-only aliases for this board.
+	ListOn   map[string]string `json:"list_on,omitzero"`    // Listing host -> this board's Web host. Empty means unlisted.
+	Name     string            `json:"name"`
+	Subtitle string            `json:"subtitle,omitempty"`
+	Tagline  string            `json:"tagline,omitempty"`
+	Mark     string            `json:"mark,omitempty"`
+	SVGIcon  bool              `json:"svg_icon,omitempty"`
+	PWAHosts []string          `json:"pwa_hosts,omitempty"`
 	icons    map[string][]byte
 }
 
@@ -89,7 +91,7 @@ func loadDirectory(path string) (directory, error) {
 		return d, errors.New("require_existing is only for local administration")
 	}
 	ids := map[string]bool{}
-	hosts := map[string]bool{}
+	owners := map[string]string{}
 	for i := range d.Boards {
 		t := &d.Boards[i]
 		if t.WebHost != "" {
@@ -99,6 +101,9 @@ func loadDirectory(path string) (directory, error) {
 		if scope != "" && (len(t.MCPHosts) != 0 || len(t.WebHosts) != 0 || t.SVGIcon || len(t.PWAHosts) != 0) {
 			return d, errors.New("local admin entries cannot enable public access")
 		}
+		if t.ListOn != nil && !d.PublicBoardList {
+			return d, fmt.Errorf("list_on requires public_board_list in the web configuration (board %d)", i+1)
+		}
 		if !tenantID.MatchString(t.ID) || ids[t.ID] ||
 			t.Name == "" || !labelOK(t.Name, 48) || !labelOK(t.Subtitle, 48) ||
 			!labelOK(t.Tagline, 100) || !labelOK(t.Mark, 2) ||
@@ -107,15 +112,22 @@ func loadDirectory(path string) (directory, error) {
 		}
 		ids[t.ID] = true
 		for _, host := range slices.Concat(t.WebHosts, t.MCPHosts) {
-			if !validHost(host) || hosts[host] {
+			if !validHost(host) || owners[host] != "" {
 				return d, fmt.Errorf("invalid or duplicate web host for board %d", i+1)
 			}
-			hosts[host] = true
+			owners[host] = t.ID
 		}
 		for j, host := range t.PWAHosts {
 			if !t.SVGIcon || !slices.Contains(t.WebHosts, host) || slices.Contains(t.PWAHosts[:j], host) {
 				return d, fmt.Errorf("invalid PWA hostname for board %d", i+1)
 			}
+		}
+	}
+	if d.PublicBoardList {
+		// Resolve references only after all hosts, including later boards, are known.
+		d.index, err = buildBoardIndex(d.Boards, owners)
+		if err != nil {
+			return d, err
 		}
 	}
 	return d, nil
@@ -158,7 +170,7 @@ func openTenants(config, root string) (http.Handler, func(), error) {
 	if d.AdminStdio != "" || d.AdminLocal != "" {
 		return nil, nil, errors.New("web requires a dedicated configuration with public hosts")
 	}
-	index := d.boardIndex()
+	index := d.index
 	var opened managedBoards
 	routes := map[string]http.Handler{}
 	for i, t := range d.Boards {
@@ -196,7 +208,7 @@ func openTenants(config, root string) (http.Handler, func(), error) {
 			http.NotFound(w, r)
 			return
 		}
-		if d.PublicBoardList && (r.URL.Path == "/" || r.URL.Path == mcpPath) {
+		if index != nil && (r.URL.Path == "/" || r.URL.Path == mcpPath) {
 			r = index.attach(r, host)
 		}
 		h.ServeHTTP(w, r)

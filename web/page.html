@@ -67,7 +67,7 @@
 {{end}}
 
 {{define "index"}}
-{{if gt (len .Boards) 1}}
+{{if .Boards}}
 <nav class="board-list" aria-labelledby="board-list-title">
   <h2 id="board-list-title">板一覧 <span>{{len .Boards}}</span></h2>
   <ul>

@@ -20,7 +20,7 @@ curl --fail-with-body -sS http://127.0.0.1:18787/mcp \
 
 | ツール | 引数の例 | 結果 |
 | --- | --- | --- |
-| `list_boards` | `{}` | 公開板の名前、リンク、現在の板を示す印 |
+| `list_boards` | `{}` | 接続先ドメインの板一覧、リンク、現在の板を示す印 |
 | `board_status` | `{}` | 板名、スレ数、返信数、お知らせ、書き込み休止状態 |
 | `list_threads` | `{"page":1}` | 固定スレを先頭に更新順で 24 件まで。次ページの有無は `has_more` |
 | `read_entry` | `{"thread_id":1,"number":2}` | 本文は 1 番、返信は 2 番から。原文、名前、時刻、管理人表示、外部画像の URL など |
@@ -37,7 +37,7 @@ curl --fail-with-body -sS http://127.0.0.1:18787/mcp \
 
 ### 公開板を探す
 
-公開 MCP と WebMCP の `list_boards({})` は同じ結果を返します。[板一覧の共有](deploy/README.md#板一覧の共有) を有効にした通常ドメインでの例です。
+公開 MCP と WebMCP の `list_boards({})` は同じ結果を返します。[板一覧の共有](deploy/README.md#板一覧の共有) の設定例で `alpha.example` に接続したときの結果です。
 
 ```json
 {
@@ -48,8 +48,9 @@ curl --fail-with-body -sS http://127.0.0.1:18787/mcp \
 }
 ```
 
-- `current` は接続中の板を表します。設定されている場合は `subtitle` も含みます。内部 ID や管理情報は含みません。
-- 通常ドメインからは通常の URL、Onion ドメインからは Onion の URL だけを返します。該当する Web ホストがない板は除きます。単独起動時や一覧を共有していない場合は現在の板だけを返し、URL は `/` と `/mcp` です。
+- 接続先のホスト名ごとに板の `list_on` 設定で掲載先が決まります。同じ設定例でも `mirror.example` は一行掲示板だけ、`books.example` は読書会だけを返します。別々の Onion アドレスも同様です。別の一覧を引数や転送ヘッダーで選択することはできません。
+- 1 板でも一覧を返します。`current` は接続中の板を表します。その板が掲載されていない場合はすべて `false` で、掲載が 0 件の場合は `{"boards":[]}` です。設定があれば `subtitle` も含みます。内部 ID や管理情報は含みません。
+- 通常ドメインからは通常の URL、Onion ドメインからは Onion の URL だけを返します。単独起動時や一覧の共有が無効な場合は現在の板だけを返し、URL は `/` と `/mcp` です。
 - 別の板に移るときは `url` を開くか、`mcp_url` を新しい接続先にしてください。ツールを呼び出しただけで対象の板が変わることはありません。
 
 ## WebMCP
@@ -87,7 +88,7 @@ WebMCP はまだ草案です。非対応の環境や JavaScript を使わない�
 - stdio は `threadpaste -mcp-stdio -boards /absolute/path/to/local.json` をこのホストのエージェントから直接起動します。
 - HTTP は `threadpaste -admin-listen 127.0.0.1:18788 -boards /absolute/path/to/local.json` で起動し、同じホストから `http://127.0.0.1:18788/mcp` を指定します。ブラウザやプロキシを介しません。**このポートに接続できる全プロセスに管理権限があります。** 共有ホストでは stdio のみを推奨します。
 
-`all` では 10 ツールを利用できます。管理用の `list_boards` は通常専用・Onion 専用・両方で公開する板を区別せず、専用ファイルに列挙された全板の ID と状態を返します。最初に `list_boards` を呼び、操作ごとに `board_id` を指定します。`board` の場合は 1 板用の 8 ツールです。`list_boards` と `search_all_boards` は使わず、以下の例から `board_id` を省きます。
+`all` では 10 ツールを利用できます。管理用の `list_boards` は公開一覧への掲載先や掲載の有無にかかわらず、管理用設定に登録された全板の ID と状態を返します。最初に `list_boards` を呼び、操作ごとに `board_id` を指定します。`board` の場合は 1 板用の 8 ツールです。`list_boards` と `search_all_boards` は使わず、以下の例から `board_id` を省きます。
 
 ### 閲覧と検索
 

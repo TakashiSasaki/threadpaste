@@ -66,7 +66,8 @@ def native(browser, base):
     definitions = {t["name"]: t for t in rpc(ctx.request, base, "tools/list")["tools"]}
     assert set(definitions) == PUBLIC
     check_catalog()
-    assert not page.locator(".board-list").count()
+    assert page.locator(".board-list .board-name").all_text_contents() == ["Threadpaste"]
+    assert page.locator(".board-list [aria-current]").get_attribute("href") == "/"
     directory = execute("list_boards")
     assert directory == {"boards": [{"name": "Threadpaste", "current": True, "url": "/", "mcp_url": "/mcp"}]}
     assert directory == rpc(ctx.request, base, "tools/call", name="list_boards", arguments={})["structuredContent"]
@@ -123,9 +124,12 @@ def multi_board(browser, binary):
     config = {"public_board_list": True, "boards": [
         {"id": "alpha", "name": "総合", "subtitle": "今日の話題",
          "web_hosts": ["alpha.example", "mirror.example", "alpha.onion", "mirror.onion"]},
-        {"id": "books", "name": "読書会", "web_hosts": ["books.example"]},
-        {"id": "music", "name": "音楽", "web_hosts": ["music.onion"]},
-        {"id": "tech", "name": "技術板", "web_hosts": ["tech.example", "tech.onion"]},
+        {"id": "books", "name": "読書会", "web_hosts": ["books.example"],
+         "list_on": {"mirror.example": "books.example", "books.example": "books.example"}},
+        {"id": "music", "name": "音楽", "web_hosts": ["music.onion"],
+         "list_on": {"mirror.onion": "music.onion", "music.onion": "music.onion"}},
+        {"id": "tech", "name": "技術板", "web_hosts": ["tech.example", "tech.onion"],
+         "list_on": {"mirror.example": "tech.example", "mirror.onion": "tech.onion"}},
     ]}
     hosts = {host for t in config["boards"] for host in t["web_hosts"]}
     serve = runpy.run_path(str(Path(__file__).with_name("mcp_operator.py")))["serve"]
@@ -146,6 +150,13 @@ def browse_directory(browser, sock, hosts):
         ctx = browser.new_context(java_script_enabled=enabled, locale="ja-JP", service_workers="block")
         page = ctx.new_page()
         route_to_board(page, sock, hosts)
+        # A different alias for this very board has only its own listing.
+        single = origin.replace("mirror.", "alpha.")
+        page.goto(single)
+        assert page.locator(".board-name").all_text_contents() == ["総合"]
+        if enabled:
+            rows = execute_tool(page, "list_boards")["boards"]
+            assert len(rows) == 1 and rows[0]["url"] == single + "/" and rows[0]["current"]
         page.goto(origin)
         names = ["総合", second, "技術板"]
         assert page.locator(".board-name").all_text_contents() == names
@@ -160,13 +171,16 @@ def browse_directory(browser, sock, hosts):
             rows = execute_tool(page, "list_boards")["boards"]
             assert [b["name"] for b in rows] == names
             assert [b["current"] for b in rows] == [True, False, False]
-            assert [b["url"] for b in rows] == ["https://alpha.example/", other, "https://tech.example/"]
+            assert [b["url"] for b in rows] == [origin + "/", other, "https://tech.example/"]
             assert all(b["mcp_url"] == b["url"] + "mcp" and "board_id" not in b for b in rows)
         links.nth(1).click()
         assert page.url == other
+        assert page.locator(".board-name").all_text_contents() == [second]
         assert page.locator(".board-list [aria-current] .board-name").inner_text() == second
+        if enabled:
+            assert [b["name"] for b in execute_tool(page, "list_boards")["boards"]] == [second]
         ctx.close()
-    print("PASS board navigation, mirrors, narrow layouts, WebMCP and JavaScript-free Onion HTML")
+    print("PASS distinct single and multiple lists per Web and Onion host, navigation, narrow layouts and WebMCP")
 
 
 def draft(browser, base):

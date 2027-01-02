@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 )
@@ -20,71 +21,65 @@ type publicBoardList struct {
 	Boards []publicBoard `json:"boards"`
 }
 
-type destination struct {
-	id   string
-	link publicBoard
-}
+// Each registered hostname has its own immutable list, even when several
+// names reach the same board. An empty list must serialize as [].
+type boardIndex map[string][]publicBoard
 
-type boardIndex struct {
-	web, onion []destination
-}
-
-func (d directory) boardIndex() boardIndex {
-	if !d.PublicBoardList {
-		return boardIndex{}
+func buildBoardIndex(boards []tenant, owners map[string]string) (boardIndex, error) {
+	index := make(boardIndex, len(owners))
+	for host := range owners {
+		index[host] = []publicBoard{}
 	}
-	return boardIndex{web: d.boardLinks(false), onion: d.boardLinks(true)}
-}
-
-func (d directory) boardLinks(onion bool) []destination {
-	scheme := "https://"
-	if onion {
-		scheme = "http://"
-	}
-	var links []destination
-	for _, t := range d.Boards {
-		// The first matching Web host represents the board. A guide's
-		// MCP-only alias cannot become a board navigation target.
+	for i, t := range boards {
+		// Default to an exact self-link on each of the board's own Web
+		// hosts. An explicit list_on replaces these defaults in full.
+		self := make(map[string]string, len(t.WebHosts))
 		for _, host := range t.WebHosts {
-			if strings.HasSuffix(host, ".onion") != onion {
-				continue
+			self[host] = host
+		}
+		listings := t.ListOn
+		if listings == nil {
+			listings = self
+		}
+		for host, target := range listings {
+			if owners[host] == "" {
+				return nil, fmt.Errorf("unregistered list_on host for board %d", i+1)
 			}
-			base := scheme + host
-			links = append(links, destination{t.ID, publicBoard{
+			if _, ok := self[target]; !ok {
+				return nil, fmt.Errorf("list_on target must be a web host of board %d", i+1)
+			}
+			// Transport only constrains links. It never grants membership.
+			onion := strings.HasSuffix(target, ".onion")
+			if onion != strings.HasSuffix(host, ".onion") {
+				return nil, fmt.Errorf("list_on link crosses between Web and Onion for board %d", i+1)
+			}
+			scheme := "https://"
+			if onion {
+				scheme = "http://"
+			}
+			base := scheme + target
+			index[host] = append(index[host], publicBoard{
 				Name: t.Name, Subtitle: t.Subtitle, URL: base + "/", MCPURL: base + mcpPath,
-			}})
-			break
+				Current: owners[host] == t.ID,
+			})
 		}
 	}
-	return links
+	return index, nil
 }
 
 type boardLinksKey struct{}
 
-// host has already matched the exact route. Do not inspect forwarded headers
-// or place a request-supplied string in a URL.
+// The caller has matched this exact hostname against the routing table.
 func (index boardIndex) attach(r *http.Request, host string) *http.Request {
-	links := index.web
-	if strings.HasSuffix(host, ".onion") {
-		links = index.onion
-	}
-	return r.WithContext(context.WithValue(r.Context(), boardLinksKey{}, links))
+	return r.WithContext(context.WithValue(r.Context(), boardLinksKey{}, index[host]))
 }
 
 func (b *board) publicBoards(ctx context.Context) []publicBoard {
-	links, shared := ctx.Value(boardLinksKey{}).([]destination)
-	if !shared {
-		// A standalone listener has no trusted public hostname. Do not
-		// infer a directory from the Host header or from the database root.
-		return []publicBoard{{Name: b.tenant.Name, Subtitle: b.tenant.Subtitle, URL: "/", MCPURL: mcpPath, Current: true}}
+	if links, ok := ctx.Value(boardLinksKey{}).([]publicBoard); ok {
+		return links
 	}
-	out := make([]publicBoard, 0, len(links))
-	for _, dst := range links {
-		item := dst.link
-		item.Current = dst.id == b.tenant.ID
-		out = append(out, item)
-	}
-	return out
+	// A standalone listener has no trusted public hostname.
+	return []publicBoard{{Name: b.tenant.Name, Subtitle: b.tenant.Subtitle, URL: "/", MCPURL: mcpPath, Current: true}}
 }
 
 func (b *board) publicListBoards(ctx context.Context, _ struct{}) (publicBoardList, error) {

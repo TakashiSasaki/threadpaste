@@ -211,9 +211,11 @@ async def public(http, host):
 
             listing = await call("list_boards")
             assert list(listing) == ["boards"]
+            # Links are one-way. Only alpha.example lists both boards.
+            expected = [("alpha", "alpha.example"), ("beta", "beta.example")] if host == "alpha.example" else [(board, host)]
             assert listing["boards"] == [
-                {"name": name, "current": board == name, "url": f"https://{name}.example/",
-                 "mcp_url": f"https://{name}.example/mcp"} for name in ("alpha", "beta")
+                {"name": name, "current": board == name, "url": f"https://{target}/",
+                 "mcp_url": f"https://{target}/mcp"} for name, target in expected
             ]
             before = await call("board_status")
             assert "board_id" not in before and before["name"] == board
@@ -233,8 +235,12 @@ async def main(binary):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         boards = ["alpha", "beta"]
-        config = {"public_board_list": True, "boards": [{"id": key, "name": key, "web_hosts": [key + ".example", key + ".mirror.example"]}
-                             for key in boards]}
+        config = {"public_board_list": True, "boards": [
+            {"id": "alpha", "name": "alpha", "web_hosts": ["alpha.example", "alpha.mirror.example"]},
+            {"id": "beta", "name": "beta", "web_hosts": ["beta.example", "beta.mirror.example"],
+             "list_on": {"alpha.example": "beta.example", "beta.example": "beta.example",
+                         "beta.mirror.example": "beta.mirror.example"}},
+        ]}
         with (root / "boards.json").open("x") as f:
             os.fchmod(f.fileno(), 0o600)
             json.dump(config, f)
