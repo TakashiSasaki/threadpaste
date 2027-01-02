@@ -1,5 +1,55 @@
-// Keep unfinished replies in the page. No drafts go to the server or to
-// local storage. With scripts off the ordinary reply links still work.
+// localStorage is scoped to this origin. Use the server's thread ID so
+// pagination and reply anchors do not create separate preferences.
+(() => {
+  const field = document.getElementById("reply-name");
+  if (!field) return;
+  const key = "threadpaste:reply-name:" + field.dataset.thread;
+  const hint = document.getElementById("name-hint");
+  const forget = document.getElementById("forget-name");
+  const notice = "名前は入力時にブラウザーに保存し、同じドメインのこのスレッドだけで使います。";
+
+  function restore() {
+    try {
+      const saved = localStorage.getItem(key);
+      forget.hidden = !saved;
+      hint.textContent = notice;
+      // A rejected submission can contain an intentionally blank name.
+      if (!field.form.querySelector(".error")) {
+        field.value = saved && saved.length <= field.maxLength ? saved : "";
+      }
+    } catch {
+      hint.textContent = "このブラウザーでは名前の記憶を利用できません。";
+    }
+  }
+
+  function remember() {
+    const name = field.value.trim();
+    try {
+      if (name) localStorage.setItem(key, name);
+      else localStorage.removeItem(key);
+      forget.hidden = !name;
+      if (hint.textContent !== notice) hint.textContent = notice;
+    } catch {
+      hint.textContent = name ? "名前を記憶できませんでした。" : "記憶した名前を消去できませんでした。";
+    }
+  }
+
+  restore();
+  field.addEventListener("input", event => {
+    if (!event.isComposing) remember();
+  });
+  field.addEventListener("compositionend", remember);
+  forget.addEventListener("click", () => {
+    field.value = "";
+    remember();
+    field.focus();
+  });
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) restore();
+  });
+})();
+
+// Unfinished comments stay in the page. Without scripts the reply links work.
 document.addEventListener("click", event => {
   const link = event.target.closest("a.respond");
   const draft = document.querySelector("#write textarea");

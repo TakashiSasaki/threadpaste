@@ -140,6 +140,9 @@ def multi_board(browser, binary):
             json.dump(config, f)
         with serve(binary.resolve(), root) as sock:
             browse_directory(browser, sock, hosts)
+        # Isolate the two high-volume browser checks from each other's rate limits.
+        with serve(binary.resolve(), root) as sock:
+            reply_names(browser, sock, hosts)
 
 
 def browse_directory(browser, sock, hosts):
@@ -181,6 +184,61 @@ def browse_directory(browser, sock, hosts):
             assert [b["name"] for b in execute_tool(page, "list_boards")["boards"]] == [second]
         ctx.close()
     print("PASS distinct single and multiple lists per Web and Onion host, navigation, narrow layouts and WebMCP")
+
+
+def reply_names(browser, sock, hosts):
+    # All four aliases serve the very same database and thread numbers.
+    ctx = browser.new_context(service_workers="block", locale="ja-JP")
+    page = ctx.new_page()
+    page.set_default_timeout(5000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    route_to_board(page, sock, hosts)
+    home = "https://alpha.example"
+    page.goto(home)
+    for i in (1, 2):
+        post = execute_tool(page, "create_thread", request_id=f"local-name-{i}", body=f"話題 {i}")
+        assert post["thread_id"] == i
+    name = page.locator('#write input[name="name"]')
+    for origin, value in (("https://alpha.example", "甲"), ("https://mirror.example", "乙"),
+                          ("http://alpha.onion", "丙"), ("http://mirror.onion", "丁")):
+        page.goto(origin + "/p/1")
+        assert name.input_value() == ""
+        name.fill(value)
+        page.locator("#write textarea").fill("下書き")
+        page.locator("#write input[name=image_url]").fill("https://images.example/secret.png")
+        page.locator("#write [name=sage]").check()
+        assert page.evaluate("Object.values(localStorage)") == [value]
+        if origin != home:
+            continue
+        page.goto(origin + "/p/2")
+        assert name.input_value() == ""
+        name.fill("別スレ")
+        page.goto(origin + "/p/1?page=1&to=1#write")
+        assert name.input_value() == value
+        assert page.locator("textarea").input_value() == ">>1\n"
+        assert not page.locator("#write [name=sage]").is_checked()
+        assert not page.locator("#write input[name=image_url]").input_value()
+    for origin, value in (("http://alpha.onion", "丙"), ("http://mirror.onion", "丁"), (home, "甲")):
+        page.goto(origin + "/p/1")
+        assert name.input_value() == value
+    # A tool call does not inherit the browser's saved name.
+    post = execute_tool(page, "reply", request_id="local-anon-1", thread_id=1, body="匿名で返信")
+    assert post["number"] == 2
+    page.reload()
+    assert page.locator("#r2 .name").inner_text() == "名無しさん"
+    assert name.input_value() == "甲"
+    name.fill("")
+    page.reload()
+    assert name.input_value() == ""
+    page.goto(home + "/p/2")
+    assert name.input_value() == "別スレ"
+    page.goto("https://mirror.example/p/1")
+    assert name.input_value() == "乙"
+    assert not errors and not ctx.cookies()
+    ctx.close()
+
+    print("PASS name isolation across 2 threads and 4 origins, reset and anonymous WebMCP")
 
 
 def draft(browser, base):

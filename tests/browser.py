@@ -78,6 +78,8 @@ def check(browser, base, js):
     expect(page.locator("#r1 .picture")).to_have_count(2)
     thread = page.url
     check_thread_header(page)
+    assert page.locator("#name-hint").is_visible() == js
+    assert not page.locator("#forget-name").is_visible()
 
     page.goto(base + "/")
     page.get_by_label("検索語").fill(title)
@@ -131,9 +133,25 @@ def check(browser, base, js):
         page.goto(url)
         assert not page.locator("img, iframe").count()
     assert len(requests) == 1 and not context.cookies()
+    name = page.locator("#write [name=name]")
+    if js:
+        expect(name).to_have_value("通りすがり")
+        assert page.evaluate("Object.values(localStorage)") == ["通りすがり"]
+    else:
+        name.fill("通りすがり")
     page.locator("textarea").fill("コメント本文")
     page.locator("#write button.action").click()
     expect(page.locator("#r2")).to_be_visible()
+    expect(page.locator("#r2 .name")).to_have_text("通りすがり")
+    expect(name).to_have_value("通りすがり" if js else "")
+    if js:
+        expect(page.locator("#forget-name")).to_be_visible()
+        page.locator("#forget-name").click()
+        expect(name).to_have_value("")
+        assert page.evaluate("localStorage.length") == 0
+        page.reload()
+        expect(name).to_have_value("")
+
     page.locator("textarea").fill("書きかけ")
     page.locator("#r1 .respond").click()
     page.locator("#r2 .respond").click()
@@ -147,6 +165,28 @@ def check(browser, base, js):
         expect(page.locator("textarea")).to_have_value(">>2\n")
     assert len(requests) == 1
     context.close()
+    if js:
+        blocked_storage(browser, thread)
+
+
+def blocked_storage(browser, thread):
+    errors = []
+    # Storage restrictions must not stop an ordinary form submission.
+    ctx = browser.new_context(service_workers="block")
+    ctx.add_init_script("""Object.defineProperty(window, "localStorage", {get() {
+        throw new DOMException("Blocked", "SecurityError");
+    }});""")
+    page = ctx.new_page()
+    page.set_default_timeout(5000)
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(thread)
+    expect(page.locator("#name-hint")).to_contain_text("利用できません")
+    page.locator('#write [name="name"]').fill("読者")
+    page.locator("#write textarea").fill("保存なし")
+    page.locator("#write button.action").click()
+    assert page.locator("#r3 .name").inner_text() == "読者"
+    assert not errors
+    ctx.close()
 
 
 if __name__ == "__main__":

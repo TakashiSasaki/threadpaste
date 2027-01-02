@@ -61,10 +61,16 @@
   <form class="paper form" method="post" action="/p/{{.Post.ID}}/comments?page={{.Page}}#write" autocomplete="off">
     <input name="key" type="hidden" value="{{.Key}}">
     {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
-    <div class="grid">
-      <label>名前 <small>任意</small>
-        <input type="text" name="name" maxlength="32" value="{{.Draft.Name}}" placeholder="名無しさん">
-      </label>
+    <div class="grid reply-fields">
+      <div>
+        <div class="name-heading">
+          <label for="reply-name">名前 <small>任意</small></label>
+          <button id="forget-name" type="button" class="as-link" hidden>名前の記憶を消す</button>
+        </div>
+        <input id="reply-name" type="text" name="name" maxlength="32" value="{{.Draft.Name}}" placeholder="名無しさん"
+               data-thread="{{.Post.ID}}" aria-describedby="name-hint">
+      </div>
+      <span class="field-hint" id="name-hint" role="status"></span>
       <label class="check"><input type="checkbox" name="sage" value="1" {{if .Draft.Sage}}checked{{end}}> sage <small>一覧で上げない</small></label>
     </div>
     <label>コメント <small>2,048文字まで</small>
