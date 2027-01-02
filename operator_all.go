@@ -27,9 +27,8 @@ func onBoard[I, O any](ctx context.Context, all managedBoards, dest target, in I
 	return empty, inputError("list_boards で対象の board_id を確認してください。")
 }
 
-func (all managedBoards) server(meta mcp.Meta) *mcp.Server {
-	s := newCatalog("threadpaste-admin", "Threadpaste 全板管理", "最初に list_boards で板 ID と名前を確認してください。スレ番号とレス番号は板ごとに独立しています。")
-	s.meta = meta
+func (all managedBoards) server() *mcp.Server {
+	s := newAdminServer("threadpaste-admin", "Threadpaste 全板管理", "最初に list_boards で板 ID と名前を確認してください。スレ番号とレス番号は板ごとに独立しています。")
 	register(s, "list_boards", "管理対象の全板の ID、名前、スレ数、レス数、お知らせ、停止状態を取得します。", true, all.list)
 	register(s, "search_all_boards", "全板を横断して AND 検索し、総件数と新しい順に最大20件を板 ID 付きで返します。続きは search_posts で板を指定します。", true, all.search)
 	register(s, "board_status", "指定した板のお知らせ、書き込み停止状態、スレ数とレス数を確認します。", true,
@@ -85,7 +84,7 @@ func (all managedBoards) server(meta mcp.Meta) *mcp.Server {
 		}) (publication, error) {
 			return onBoard(ctx, all, a.target, a.replyInput, (*board).adminReply)
 		})
-	return s.Server
+	return s
 }
 
 type boardList struct {

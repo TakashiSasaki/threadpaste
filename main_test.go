@@ -13,7 +13,7 @@ func TestListenAndDataPaths(t *testing.T) {
 	if got := defaultDB(); got != filepath.Join(dir, "threadpaste", "board.db") {
 		t.Fatalf("unexpected data path: %s", got)
 	}
-	for _, addr := range []string{":0", "0.0.0.0:0", "[::]:0", "192.0.2.1:0", "example.net:0"} {
+	for _, addr := range []string{":0", "0.0.0.0:0", "[::]:0", "192.0.2.1:0", "example.net:0", "127.0.0.1:", "[::1%lo]:0", "127.0.0.1:http"} {
 		if l, err := listen(addr, ""); err == nil {
 			l.Close()
 			t.Fatalf("unexpected public listen: %s", addr)

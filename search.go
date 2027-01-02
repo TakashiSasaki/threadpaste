@@ -338,6 +338,12 @@ func (b *board) search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(v.Search.Terms) > 0 {
+		if !admit(r.Context(), searchRequest) {
+			w.Header().Set("Retry-After", "1")
+			v.Error = searchLimitMessage
+			b.page(w, r, http.StatusTooManyRequests, v)
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
 		v.Hits, v.Count, err = b.find(ctx, v.Search, v.Page)

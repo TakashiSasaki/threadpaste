@@ -20,8 +20,13 @@ func TestBrandingAndAppScope(t *testing.T) {
 	a.PWAHosts = []string{"one.example"}
 	writeFixture(t, conf, d)
 	// A separate admin process needs no access to public image files.
-	op := tenantsHandler(t, conf, root, true)
-	invoke(t, op, "a", strings.Repeat("a", 64), "post_as_admin", arguments{"request_id": "app-icon-test", "body": "本文", "image_url": "https://photos.example.org/1.jpg"}, false)
+	initial, err := openConfiguredBoard(root, *a, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial.Close()
+	op := localHandler(t, root, "board", *a)
+	invoke(t, op, localHost, "post_as_admin", arguments{"request_id": "app-icon-test", "body": "本文", "image_url": "https://photos.example.org/1.jpg"}, false)
 	asset := func(ext string, body []byte) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(filepath.Dir(conf), "a"+ext), body, 0600); err != nil {
@@ -37,7 +42,7 @@ func TestBrandingAndAppScope(t *testing.T) {
 		}
 		asset(suffix, buf.Bytes())
 	}
-	h := tenantsHandler(t, conf, root, false)
+	h := tenantsHandler(t, conf, root)
 	const home = "https://one.example"
 	const mirror = "https://mirror.example"
 	const other = "https://two.example"
@@ -73,7 +78,7 @@ func TestBrandingAndAppScope(t *testing.T) {
 		do(t, h, "GET", home+path, nil, 200)
 		do(t, h, "GET", mirror+path, nil, 404)
 		do(t, h, "GET", other+path, nil, 404)
-		rpc(t, op, path, "", "tools/list", arguments{}, 404, nil)
+		rpc(t, op, path, localHost, "tools/list", arguments{}, 404, nil)
 	}
 	var manifest struct {
 		Name, ID, Display, Scope string
@@ -88,7 +93,7 @@ func TestBrandingAndAppScope(t *testing.T) {
 	}
 	a.PWAHosts = append(a.PWAHosts, "mirror.example")
 	writeFixture(t, conf, d)
-	h = tenantsHandler(t, conf, root, false)
+	h = tenantsHandler(t, conf, root)
 	for _, base := range []string{home, mirror} {
 		res := do(t, h, "GET", base+"/manifest.webmanifest", nil, 200)
 		if err := json.Unmarshal(res.Body.Bytes(), &manifest); err != nil || len(manifest.Related) != 1 ||
@@ -105,7 +110,7 @@ func TestInvalidIconProfile(t *testing.T) {
 	reject := func() {
 		t.Helper()
 		writeFixture(t, config, d)
-		if _, closeAll, err := openTenants(config, root, false); err == nil {
+		if _, closeAll, err := openTenants(config, root); err == nil {
 			closeAll()
 			t.Fatal("invalid branding accepted")
 		}

@@ -9,6 +9,7 @@
 <link rel="apple-touch-icon" href="/icon-192.png">
 <meta name="theme-color" content="#004c3a">
 {{if eq .Screen "index"}}<script nonce="{{.Nonce}}" src="/install.js" defer></script>{{end}}{{end}}
+{{with .Nonce}}<script nonce="{{.}}" src="/webmcp.js" defer></script>{{end}}
 <link rel="stylesheet" href="/board.css">
 </head>
 <body>
@@ -49,7 +50,7 @@
 {{else}}<div class="empty"><h1>{{.Error}}</h1><a href="/">投稿一覧に戻る</a></div>
 {{end}}
 </main>
-<footer class="wrap"><span><b class="eof">[EOF]</b> ROM 歓迎</span><span>時刻はすべて UTC</span></footer>
+<footer class="wrap"><span><b class="eof">[EOF]</b> ROM 歓迎</span><a href="/mcp/guide/">MCP / WebMCP</a><span>時刻はすべて UTC</span></footer>
 </body>
 </html>{{end}}
 

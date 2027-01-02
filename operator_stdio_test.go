@@ -13,7 +13,7 @@ func TestStdioRequiresDedicatedGrant(t *testing.T) {
 	writeFixture(t, config, httpConfig)
 	reject := func() {
 		t.Helper()
-		if _, closeAll, err := openStdio(config, root); err == nil {
+		if _, closeAll, err := openAdmin(config, root, true); err == nil {
 			closeAll()
 			t.Fatal("unexpected stdio grant")
 		}
@@ -35,6 +35,10 @@ func TestStdioRequiresDedicatedGrant(t *testing.T) {
 		`{"admin_stdio":"ALL","boards":[{"id":"a","name":"A"}]}`,
 		`{"admin_stdio":"all","boards":[]}`,
 		`{"admin_stdio":true,"boards":[{"id":"a","name":"A"}]}`,
+		`{"admin_local":"all","admin_stdio":"all","boards":[{"id":"a","name":"A"}]}`,
+		`{"admin_local":"all","boards":[{"id":"a","name":"A","mcp_hosts":["alias.example"]}]}`,
+		`{"admin_local":"all","boards":[{"id":"a","name":"A","web_host":"one.example"}]}`,
+		`{"admin_local":"board","boards":[{"id":"a","name":"A"},{"id":"b","name":"B"}]}`,
 	} {
 		if err := os.WriteFile(config, []byte(raw), 0600); err != nil {
 			t.Fatal(err)
@@ -61,11 +65,13 @@ func TestStdioExamplesOnlyOpenListedBoards(t *testing.T) {
 			if err := os.WriteFile(config, raw, 0600); err != nil {
 				t.Fatal(err)
 			}
-			for _, admin := range []bool{true, false} {
-				if _, closeAll, err := openTenants(config, root, admin); err == nil {
-					closeAll()
-					t.Fatal("opened an HTTP listener with a stdio grant")
-				}
+			if _, closeAll, err := openTenants(config, root); err == nil {
+				closeAll()
+				t.Fatal("opened a web listener with a stdio grant")
+			}
+			if _, closeAll, err := openAdmin(config, root, false); err == nil {
+				closeAll()
+				t.Fatal("opened a TCP listener with a stdio-only grant")
 			}
 			if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("created state on rejected startup")
@@ -75,7 +81,7 @@ func TestStdioExamplesOnlyOpenListedBoards(t *testing.T) {
 				t.Fatal(err)
 			}
 			if d.RequireExisting {
-				if _, closeAll, err := openStdio(config, root); err == nil {
+				if _, closeAll, err := openAdmin(config, root, true); err == nil {
 					closeAll()
 					t.Fatal("opened missing board in existing-only mode")
 				}
@@ -90,7 +96,7 @@ func TestStdioExamplesOnlyOpenListedBoards(t *testing.T) {
 			}
 			// No web listener, token or OAuth keys are needed.
 			for range 2 {
-				s, closeAll, err := openStdio(config, root)
+				s, closeAll, err := openAdmin(config, root, true)
 				if err != nil || s == nil {
 					t.Fatalf("open stdio: %v", err)
 				}
@@ -108,7 +114,7 @@ func TestStdioExamplesOnlyOpenListedBoards(t *testing.T) {
 			if err := os.Rename(filepath.Join(root, "alpha"), filepath.Join(root, "other")); err != nil {
 				t.Fatal(err)
 			}
-			if _, closeAll, err := openStdio(config, root); err == nil {
+			if _, closeAll, err := openAdmin(config, root, true); err == nil {
 				closeAll()
 				t.Fatal("stdio accepted a database for a different board")
 			}
@@ -129,7 +135,7 @@ func TestStdioDoesNotAdoptOrInitializeExistingFiles(t *testing.T) {
 	}
 	reject := func() {
 		t.Helper()
-		if _, closeAll, err := openStdio(config, root); err == nil {
+		if _, closeAll, err := openAdmin(config, root, true); err == nil {
 			closeAll()
 			t.Fatal("accepted a missing, empty or unassigned database")
 		}

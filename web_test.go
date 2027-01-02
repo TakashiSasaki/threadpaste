@@ -128,8 +128,8 @@ func TestRendering(t *testing.T) {
 	addPost(t, b, post{Title: "</title><script>", Body: body, Format: "markdown"})
 	got := do(t, h, "GET", "/p/1", nil, 200).Body.String()
 	mustContain(t, got, "<strong>太字</strong>", "&lt;img&gt;", "&lt;/title&gt;", "画像")
-	if strings.Count(got, "<script") != 1 || !strings.Contains(got, `src="/thread.js"></script>`) {
-		t.Fatal("only the built-in viewer script is allowed")
+	if strings.Count(got, "<script") != 2 || !strings.Contains(got, `src="/webmcp.js" defer></script>`) || !strings.Contains(got, `src="/thread.js"></script>`) {
+		t.Fatal("only the built-in viewer and WebMCP scripts are allowed")
 	}
 	for _, bad := range []string{"alert(1)", "<img", `href="http`, `src="http`, "ZgotmplZ"} {
 		if strings.Contains(got, bad) {

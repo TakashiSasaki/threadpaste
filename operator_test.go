@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,19 +15,23 @@ import (
 	"testing"
 )
 
-func rpc(t *testing.T, h http.Handler, endpoint string, token string, method string, params any, status int, change func(*http.Request)) map[string]any {
+const localHost = "127.0.0.1:18788"
+
+func rpc(t *testing.T, h http.Handler, endpoint, host, method string, params any, status int, change func(*http.Request)) map[string]any {
 	t.Helper()
 	msg, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest("POST", "https://admin.example"+endpoint, bytes.NewReader(msg))
+	req := httptest.NewRequest("POST", endpoint, bytes.NewReader(msg))
+	req.Host = host
+	if host == localHost {
+		req.RemoteAddr = "127.0.0.1:54321"
+		req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 18788}))
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("MCP-Protocol-Version", "2025-11-25")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
 	if change != nil {
 		change(req)
 	}
@@ -34,8 +40,8 @@ func rpc(t *testing.T, h http.Handler, endpoint string, token string, method str
 	if res.Code != status {
 		t.Fatalf("RPC %s: %d, want %d: %.220s", method, res.Code, status, res.Body.String())
 	}
-	if token != "" && strings.Contains(res.Body.String(), token) {
-		t.Fatal("credential included in response")
+	if res.Header().Get("WWW-Authenticate") != "" || res.Header().Get("Set-Cookie") != "" {
+		t.Fatal("unexpected challenge or cookie")
 	}
 	if status != 200 {
 		return nil
@@ -55,9 +61,9 @@ func rpc(t *testing.T, h http.Handler, endpoint string, token string, method str
 
 type arguments = map[string]any
 
-func invoke(t *testing.T, h http.Handler, id, token, name string, args arguments, bad bool) arguments {
+func invoke(t *testing.T, h http.Handler, host, name string, args arguments, bad bool) arguments {
 	t.Helper()
-	r := rpc(t, h, "/bbs/"+id+"/mcp", token, "tools/call", arguments{"name": name, "arguments": args}, 200, nil)
+	r := rpc(t, h, mcpPath, host, "tools/call", arguments{"name": name, "arguments": args}, 200, nil)
 	isError, _ := r["isError"].(bool)
 	if isError != bad {
 		t.Fatalf("%s unexpected error flag: %v", name, r)
@@ -71,11 +77,10 @@ func invoke(t *testing.T, h http.Handler, id, token, name string, args arguments
 func TestOperatorSearchPages(t *testing.T) {
 	b := testBoard(t)
 	b.tenant = tenant{ID: "demo", Name: "案内所"}
-	token := strings.Repeat("a", 64)
-	h := b.operatorHTTP("admin.example", token)
+	h := adminHTTP(b.operatorServer())
 	search := func(page int, bad bool) arguments {
 		t.Helper()
-		return invoke(t, h, "demo", token, "search_posts", arguments{"query": "検索", "page": page}, bad)
+		return invoke(t, h, localHost, "search_posts", arguments{"query": "検索", "page": page}, bad)
 	}
 	if r := search(1, false); r["total"] != float64(0) || len(r["results"].([]any)) != 0 {
 		t.Fatal(r)
@@ -98,33 +103,35 @@ func TestOperatorSearchPages(t *testing.T) {
 func TestOperatorTransport(t *testing.T) {
 	b := testBoard(t)
 	b.tenant = tenant{ID: "demo", Name: "案内所"}
-	endpoint := b.tenant.endpoint()
-	token := strings.Repeat("a", 64)
-	h := b.operatorHTTP("admin.example", token)
-	for _, test := range []struct {
-		want   int
-		token  string
-		change func(*http.Request)
-	}{
-		{401, "", nil},
-		{401, strings.Repeat("b", 64), nil},
-		{403, token, func(r *http.Request) { r.Host = "public.example" }},
-		{403, token, func(r *http.Request) { r.Header.Add("Origin", "") }},
-		{403, token, func(r *http.Request) { r.Header.Add("Origin", "https://admin.example") }},
-		{403, token, func(r *http.Request) { r.URL.RawQuery = "board=x" }},
-		{403, token, func(r *http.Request) { r.URL.Path = "/" }},
-		{405, token, func(r *http.Request) { r.Method = "GET" }},
-		{401, token, func(r *http.Request) { r.Header.Add("Authorization", "Bearer "+token) }},
+	h := adminHTTP(b.operatorServer())
+	for _, change := range []func(*http.Request){
+		func(r *http.Request) { r.Host = "public.example" },
+		func(r *http.Request) { r.Host = "localhost:18787" },
+		func(r *http.Request) { r.RemoteAddr = "192.0.2.5:1234" },
+		func(r *http.Request) { r.RemoteAddr = "bad" },
+		func(r *http.Request) { *r = *r.WithContext(context.Background()) },
+		func(r *http.Request) {
+			*r = *r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.IPv4zero, Port: 18788}))
+		},
+		func(r *http.Request) { r.Header.Add("Origin", "") },
+		func(r *http.Request) { r.Header.Add("Origin", "http://"+localHost) },
 	} {
-		rpc(t, h, endpoint, test.token, "tools/list", arguments{}, test.want, test.change)
+		rpc(t, h, mcpPath, localHost, "tools/list", arguments{}, 403, change)
 	}
-	do(t, b.handler(), "POST", endpoint, nil, 404)
+	for _, key := range []string{"X-Threadpaste-Peer", "X-Real-IP", "Forwarded", "X-Forwarded-Host", "X-Forwarded-For", "X-Mcp-Peer", "Via", "Sec-Fetch-Mode", "Sec-Fetch-Site"} {
+		rpc(t, h, mcpPath, localHost, "tools/list", arguments{}, 403, func(r *http.Request) { r.Header.Set(key, "127.0.0.1") })
+	}
+	for _, path := range []string{"/", "/mcp/", "/mcp?board=a", "/m%63p", "/bbs/demo/mcp", "/.well-known/oauth-protected-resource"} {
+		rpc(t, h, path, localHost, "tools/list", arguments{}, 404, nil)
+	}
+	rpc(t, h, mcpPath, localHost, "tools/list", arguments{}, 405, func(r *http.Request) { r.Method = "GET" })
+	rpc(t, h, mcpPath, localHost, "tools/list", arguments{}, 200, func(r *http.Request) { r.Host = "localhost:18788" })
 	args := arguments{"protocolVersion": "2025-11-25", "capabilities": arguments{}, "clientInfo": arguments{"name": "test", "version": "1"}}
-	info := rpc(t, h, endpoint, token, "initialize", args, 200, nil)["serverInfo"].(arguments)
+	info := rpc(t, h, mcpPath, localHost, "initialize", args, 200, nil)["serverInfo"].(arguments)
 	if info["name"] != "threadpaste-demo" || info["title"] != "案内所 管理" || info["version"] != version() {
 		t.Fatal(info)
 	}
-	catalog := rpc(t, h, endpoint, token, "tools/list", arguments{}, 200, nil)["tools"].([]any)
+	catalog := rpc(t, h, mcpPath, localHost, "tools/list", arguments{}, 200, nil)["tools"].([]any)
 	if len(catalog) != 8 {
 		t.Fatal("unexpected operator catalog")
 	}
@@ -178,6 +185,12 @@ func TestBoardControls(t *testing.T) {
 	do(t, h, "POST", "/p/1/comments", replyForm, 303)
 	draft := url.Values{"key": {rand.Text()}, "body": {"大事な下書き"}, "format": {"text"}}
 	mustContain(t, do(t, h, "POST", "/p/1/comments", draft, 409).Body.String(), "大事な下書き", "disabled")
+	// Check the board-wide pause from a second reader with a fresh quota.
+	first := h
+	h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = "192.0.2.8:8000"
+		first.ServeHTTP(w, r)
+	})
 	note := "<b>お知らせ</b>"
 	if _, err := op.configure(ctx, &note, &on); err != nil {
 		t.Fatal(err)
@@ -202,34 +215,27 @@ func TestBoardControls(t *testing.T) {
 	}
 }
 
-func TestTokenFile(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "private")
-	valid := strings.Repeat("c", 64)
-	for _, data := range []string{"", "short", strings.ToUpper(valid), valid + "\n\n", valid + " "} {
-		if err := os.WriteFile(file, []byte(data), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := readToken(file); err == nil {
-			t.Fatal("bad token accepted")
-		}
-	}
-	if err := os.WriteFile(file, []byte(valid+"\n"), 0600); err != nil {
+func TestPrivateConfigurationFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "private")
+	if err := os.WriteFile(file, []byte("data"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := readToken(file); got != valid || err != nil {
-		t.Fatal("valid token rejected")
+	if got, err := privateFile(file, 4); err != nil || string(got) != "data" {
+		t.Fatal(err)
 	}
 	if err := os.Symlink(file, file+".link"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readToken(file + ".link"); err == nil {
+	if _, err := privateFile(file+".link", 4); err == nil {
 		t.Fatal("followed symlink")
+	}
+	if _, err := privateFile(file, 3); err == nil {
+		t.Fatal("read too much data")
 	}
 	if err := os.Chmod(file, 0640); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readToken(file); err == nil {
-		t.Fatal("group-readable token accepted")
+	if _, err := privateFile(file, 4); err == nil {
+		t.Fatal("group-readable config accepted")
 	}
 }

@@ -22,7 +22,7 @@ PrivateTmp=yes
 PrivateNetwork=yes
 PrivateDevices=yes
 ProtectSystem=strict
-# Expose the board configuration, release and database, but no MCP tokens.
+# Expose the board configuration, release and database, without access to local admin settings.
 ProtectHome=tmpfs
 BindReadOnlyPaths=/home/%i/.config/threadpaste-web /home/%i/.local/share/threadpaste/current
 BindPaths=/home/%i/.local/state/threadpaste/boards

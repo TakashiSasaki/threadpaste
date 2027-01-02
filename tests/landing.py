@@ -10,13 +10,11 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parents[1] / "landing"
 CADDY = (ROOT.parent / "deploy/landing.caddy").read_text(encoding="utf-8")
 [CSP] = re.findall(r'^\s*Content-Security-Policy\s+"([^"]+)"', CADDY, re.M)
-ORIGIN = "https://admin.example"
+ORIGIN = "https://mcp.example"
 FILES = {"/": "index.html", "/style.css": "style.css", "/site.js": "site.js",
          "/favicon.svg": "favicon.svg"}
 WIDTHS = (320, 360, 375, 390, 480, 620, 621, 768, 800, 801, 960, 1000, 1001, 1200, 1440)
-TOOLS = {"list_boards", "search_all_boards", "board_status", "list_threads",
-         "read_entry", "search_posts", "set_board", "set_thread", "post_as_admin",
-         "reply_as_admin"}
+TOOLS = {"board_status", "list_threads", "read_entry", "search_posts", "create_thread", "reply"}
 
 
 def layout(page, width):
@@ -53,6 +51,8 @@ def check(browser, origin, javascript, *, intercept):
     assert page.title().startswith("Threadpaste MCP")
     assert page.locator('meta[name="caddy-directory"]').get_attribute("content") in ("public", "private")
     assert set(page.locator("dt").all_text_contents()) == TOOLS
+    body = page.locator("body").inner_text()
+    assert "認証不要" in body and "WebMCP" in body and "OAuth" not in body
     assert not page.locator("form, input, iframe").count()
     assert page.locator("#url").inner_text() == (origin + "/mcp" if javascript else "/mcp")
     assert page.locator("#search").is_visible()

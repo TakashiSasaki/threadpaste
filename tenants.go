@@ -17,20 +17,19 @@ import (
 )
 
 // The operator keeps the routing table outside the repository and the DBs.
-// A missing HTTP hostname never implicitly enables local administration.
+// An explicit, separate configuration selects the local admin catalog.
 type directory struct {
-	AdminHost       string     `json:"admin_host,omitempty"`
-	AdminAll        *allAccess `json:"admin_all,omitempty"`
-	AdminStdio      string     `json:"admin_stdio,omitempty"`
-	RequireExisting bool       `json:"require_existing,omitempty"`
-	Boards          []tenant   `json:"boards"`
+	AdminLocal      string   `json:"admin_local,omitempty"`
+	AdminStdio      string   `json:"admin_stdio,omitempty"`
+	RequireExisting bool     `json:"require_existing,omitempty"`
+	Boards          []tenant `json:"boards"`
 }
 
 type tenant struct {
 	ID       string   `json:"id"`
 	WebHost  string   `json:"web_host,omitempty"` // Single-host configurations remain valid.
 	WebHosts []string `json:"web_hosts,omitempty"`
-	Admin    bool     `json:"admin,omitempty"`
+	MCPHosts []string `json:"mcp_hosts,omitempty"` // Optional MCP-only aliases for this board.
 	Name     string   `json:"name"`
 	Subtitle string   `json:"subtitle,omitempty"`
 	Tagline  string   `json:"tagline,omitempty"`
@@ -39,8 +38,6 @@ type tenant struct {
 	PWAHosts []string `json:"pwa_hosts,omitempty"`
 	icons    map[string][]byte
 }
-
-func (t tenant) endpoint() string { return "/bbs/" + t.ID + "/mcp" }
 
 var tenantID = regexp.MustCompile("^[a-z0-9][a-z0-9-]{0,31}$")
 
@@ -74,42 +71,38 @@ func loadDirectory(path string) (directory, error) {
 	if dec.Decode(&d) != nil || dec.Decode(new(any)) != io.EOF || len(d.Boards) == 0 {
 		return d, errors.New("invalid board configuration, unknown field or empty board list")
 	}
-	if d.AdminHost != "" && !validHost(d.AdminHost) {
-		return d, errors.New("invalid admin host")
+	if d.AdminLocal != "" && d.AdminStdio != "" {
+		return d, errors.New("choose one local admin configuration")
 	}
-	if d.AdminAll != nil && (d.AdminHost == "" || !d.AdminAll.valid()) {
-		return d, errors.New("admin_all needs an admin host and explicit loopback or OAuth access")
+	scope := d.AdminLocal
+	if scope == "" {
+		scope = d.AdminStdio // Legacy grants remain stdio-only.
 	}
-	if d.RequireExisting && d.AdminStdio == "" {
-		return d, errors.New("require_existing is only for stdio")
+	if scope != "" && scope != "all" && !(scope == "board" && len(d.Boards) == 1) {
+		return d, errors.New("admin scope must be all or board (exactly one board)")
 	}
-	if d.AdminStdio != "" {
-		if d.AdminHost != "" || d.AdminAll != nil {
-			return d, errors.New("use separate stdio and HTTP board configurations")
-		}
-		if d.AdminStdio != "all" && !(d.AdminStdio == "board" && len(d.Boards) == 1) {
-			return d, errors.New("admin_stdio must be all or board (exactly one board)")
-		}
+	if scope == "" && d.RequireExisting {
+		return d, errors.New("require_existing is only for local administration")
 	}
 	ids := map[string]bool{}
-	hosts := map[string]bool{d.AdminHost: true}
+	hosts := map[string]bool{}
 	for i := range d.Boards {
 		t := &d.Boards[i]
 		if t.WebHost != "" {
 			t.WebHosts = append(t.WebHosts, t.WebHost)
 			t.WebHost = ""
 		}
-		if d.AdminStdio != "" && (t.Admin || len(t.WebHosts) != 0 || t.SVGIcon || len(t.PWAHosts) != 0) {
-			return d, errors.New("stdio board entries cannot enable web or HTTP access")
+		if scope != "" && (len(t.MCPHosts) != 0 || len(t.WebHosts) != 0 || t.SVGIcon || len(t.PWAHosts) != 0) {
+			return d, errors.New("local admin entries cannot enable public access")
 		}
 		if !tenantID.MatchString(t.ID) || ids[t.ID] ||
 			t.Name == "" || !labelOK(t.Name, 48) || !labelOK(t.Subtitle, 48) ||
 			!labelOK(t.Tagline, 100) || !labelOK(t.Mark, 2) ||
-			t.Admin && d.AdminHost == "" || !t.Admin && d.AdminAll == nil && d.AdminStdio == "" && len(t.WebHosts) == 0 {
+			scope == "" && len(t.WebHosts) == 0 {
 			return d, fmt.Errorf("invalid or conflicting board at position %d", i+1)
 		}
 		ids[t.ID] = true
-		for _, host := range t.WebHosts {
+		for _, host := range slices.Concat(t.WebHosts, t.MCPHosts) {
 			if !validHost(host) || hosts[host] {
 				return d, fmt.Errorf("invalid or duplicate web host for board %d", i+1)
 			}
@@ -153,69 +146,46 @@ func (all managedBoards) close() {
 	}
 }
 
-func openTenants(config, root string, admin bool) (http.Handler, func(), error) {
+func openTenants(config, root string) (http.Handler, func(), error) {
 	d, err := loadDirectory(config)
 	if err != nil {
 		return nil, nil, err
 	}
-	if d.AdminStdio != "" {
-		return nil, nil, errors.New("a stdio configuration requires -mcp-stdio")
+	if d.AdminStdio != "" || d.AdminLocal != "" {
+		return nil, nil, errors.New("web requires a dedicated configuration with public hosts")
 	}
 	var opened managedBoards
-	ready := false
-	defer func() {
-		if !ready {
-			opened.close()
-		}
-	}()
 	routes := map[string]http.Handler{}
-	seen := map[string]bool{}
 	for i, t := range d.Boards {
-		if (admin && !t.Admin && d.AdminAll == nil) || (!admin && len(t.WebHosts) == 0) {
-			continue
-		}
-		var token string
-		if admin && t.Admin {
-			token, err = readToken(filepath.Join(filepath.Dir(config), t.ID+".token"))
-			if err != nil || seen[token] {
-				return nil, nil, fmt.Errorf("board %d needs a unique owner-only token (0600, 64 lowercase hex characters)", i+1)
-			}
-			seen[token] = true
-		} else if !admin && t.SVGIcon {
+		if t.SVGIcon {
 			if err = t.loadIcons(filepath.Dir(config)); err != nil {
+				opened.close()
 				return nil, nil, fmt.Errorf("board %d: %w", i+1, err)
 			}
 		}
 		b, err := openConfiguredBoard(root, t, false)
 		if err != nil {
+			opened.close()
 			return nil, nil, fmt.Errorf("open board %d: %w", i+1, err)
 		}
 		opened = append(opened, b)
-		if admin {
-			if t.Admin {
-				routes[t.endpoint()] = b.operatorHTTP(d.AdminHost, token)
-			}
-		} else {
-			// All names share the same DB, search capacity and settings.
-			h := b.handler()
-			for _, host := range t.WebHosts {
-				routes[host] = h
-			}
+		// Sharing the handler also shares search slots and the MCP concurrency limit.
+		h := b.handler()
+		for _, host := range t.WebHosts {
+			routes[host] = h
+		}
+		for _, host := range t.MCPHosts {
+			routes[host] = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.RequestURI() != mcpPath {
+					http.NotFound(w, r)
+					return
+				}
+				h.ServeHTTP(w, r)
+			})
 		}
 	}
-	if admin && d.AdminAll != nil {
-		d.AdminAll.mount(routes, d.AdminHost, opened)
-	}
-	if len(routes) == 0 {
-		return nil, nil, errors.New("no board enabled for this listener")
-	}
-	ready = true
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key := strings.ToLower(r.Host)
-		if admin {
-			key = r.URL.RequestURI()
-		}
-		h := routes[key]
+		h := routes[strings.ToLower(r.Host)]
 		if h == nil {
 			http.NotFound(w, r)
 			return

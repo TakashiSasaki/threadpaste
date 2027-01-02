@@ -1,22 +1,20 @@
 [Unit]
-Description=Threadpaste board administration over private MCP
+Description=Threadpaste administration on loopback only (no authentication)
 
 [Service]
 Type=exec
 UMask=0077
 RuntimeDirectory=threadpaste-admin
 RuntimeDirectoryMode=0700
-# The application creates its private state directory. Some user managers
-# otherwise link it to an existing same-name configuration directory.
 WorkingDirectory=%t/threadpaste-admin
 Environment=XDG_STATE_HOME=%h/.local/state
-ExecStart=%h/.local/share/threadpaste/current/threadpaste -boards %h/.config/threadpaste/boards.json -mcp-socket %t/threadpaste-admin/mcp.sock
+ExecStart=%h/.local/share/threadpaste/current/threadpaste -boards %h/.config/threadpaste-local/boards.json -admin-listen 127.0.0.1:18788
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=15
 LimitCORE=0
 NoNewPrivileges=yes
-RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=AF_UNIX AF_INET
 RestrictSUIDSGID=yes
 LockPersonality=yes
 

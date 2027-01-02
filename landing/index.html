@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Threadpaste MCP — 掲示板の横断検索と管理</title>
-  <meta name="description" content="Threadpaste の複数の掲示板を MCP クライアントから検索・管理する方法。管理人向けの接続手順、依頼の例、全 10 ツールを紹介します。">
+  <title>Threadpaste MCP — 掲示板を読む・探す・書く</title>
+  <meta name="description" content="掲示板を検索して本文や返信を読み、スレッドを立てる方法。認証不要の MCP と WebMCP の接続手順と、6 つのツールの使い方を紹介します。">
   <meta name="theme-color" content="#f7f8f2">
   <meta name="caddy-directory" content="public">
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/style.css">
-  <script src="/site.js" defer></script>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script src="site.js" defer></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" class="icons">
@@ -36,9 +36,9 @@
   <main id="main">
     <section class="hero wrap" aria-labelledby="headline">
       <div class="intro">
-        <p class="eyebrow">掲示板管理用 MCP サーバー</p>
-        <h1 id="headline">掲示板の管理を、<br><em>会話で。</em></h1>
-        <p class="lead">Threadpaste MCP を使うと、複数の掲示板をまたぐ検索や、スレッドの固定、お知らせの掲載を AI エージェントに依頼できます。</p>
+        <p class="eyebrow">MCP ＋ WebMCP</p>
+        <h1 id="headline">掲示板を、<br><em>会話で読む。</em></h1>
+        <p class="lead">「桜の話題を探して、最初の返信を読んで」。AI エージェントに検索や閲覧を頼めます。スレッドの作成や返信も、アカウントなしで利用できます。</p>
         <div class="actions">
           <a class="primary" href="#connect">接続方法を見る <svg class="icon" aria-hidden="true"><use href="#down"/></svg></a>
           <a href="https://github.com/TakashiSasaki/threadpaste/blob/main/MCP.md">利用ガイド <svg class="icon" aria-hidden="true"><use href="#out"/></svg></a>
@@ -47,22 +47,22 @@
       <section class="demo" aria-label="依頼と結果の例">
         <div class="sheet">
           <div id="choices" role="group" aria-label="依頼の例を選択" hidden>
-            <button type="button" aria-controls="search" aria-pressed="true">横断検索</button>
+            <button type="button" aria-controls="search" aria-pressed="true">投稿検索</button>
             <button type="button" aria-controls="status" aria-pressed="false">状態確認</button>
             <button type="button" aria-controls="threads" aria-pressed="false">スレ一覧</button>
           </div>
-          <noscript><strong>横断検索の例</strong></noscript>
+          <noscript><strong>投稿検索の例</strong></noscript>
           <div aria-live="polite" aria-atomic="true" id="examples">
             <div id="search">
-              <p class="prompt">全板で「桜」を検索して。</p>
-              <p class="call"><svg class="icon" aria-hidden="true"><use href="#return"/></svg><code>search_all_boards</code></p>
+              <p class="prompt">この掲示板で「桜」を検索して。</p>
+              <p class="call"><svg class="icon" aria-hidden="true"><use href="#return"/></svg><code>search_posts</code></p>
               <ul class="results">
-                <li><span>写真部</span><b>川沿いの<mark>桜</mark>が満開です</b></li>
-                <li><span>街歩き</span><b>夜<mark>桜</mark>を楽しめる散歩道</b></li>
+                <li><span>本文</span><b>川沿いの<mark>桜</mark>が満開です</b></li>
+                <li><span>返信</span><b>夜<mark>桜</mark>を楽しめる散歩道</b></li>
               </ul>
             </div>
             <div id="status" hidden>
-              <p class="prompt">写真部のお知らせと書き込み状況は？</p>
+              <p class="prompt">この板のお知らせと書き込み状況は？</p>
               <p class="call"><svg class="icon" aria-hidden="true"><use href="#return"/></svg><code>board_status</code></p>
               <ul class="results">
                 <li><span>書き込み</span><b>受付中</b></li>
@@ -70,7 +70,7 @@
               </ul>
             </div>
             <div id="threads" hidden>
-              <p class="prompt">街歩きのスレ一覧を固定スレから見せて。</p>
+              <p class="prompt">スレ一覧を固定スレから見せて。</p>
               <p class="call"><svg class="icon" aria-hidden="true"><use href="#return"/></svg><code>list_threads</code></p>
               <ul class="results">
                 <li><span>固定</span><b>はじめて参加する方へ</b></li>
@@ -90,46 +90,39 @@
       <div class="wrap">
         <div class="connect-head">
           <h2 id="connect-title">接続方法</h2>
-          <span>管理人専用</span>
+          <span>認証不要</span>
         </div>
-        <p>接続を許可された環境で、MCP クライアントに次の URL を登録します。</p>
+        <p>MCP クライアントには次の URL を登録します。対応ブラウザーでは、掲示板を開くと WebMCP で同じツールを見つけられます。</p>
         <div class="endpoint">
           <code id="url">/mcp</code>
           <button type="button" data-copy="url" hidden><svg class="icon" aria-hidden="true"><use href="#copy"/></svg>URL をコピー</button>
         </div>
         <ol>
-          <li><h3>接続先を登録</h3><p>接続方式は <strong>Streamable HTTP</strong> です。URL はこのページと同じホストの <code>/mcp</code> を指定します。</p></li>
-          <li><h3>管理人として認可</h3><p>クライアントから OAuth の認可を進めます。必要なスコープは <code>threadpaste:admin</code> です。</p></li>
-          <li><h3>板の一覧で確認</h3><p>「管理できる板を一覧にして」と依頼します。<code>list_boards</code> で板名と ID を確認できます。</p></li>
+          <li><h3>MCP を接続</h3><p>接続方式は <strong>Streamable HTTP</strong> です。URL はこのページと同じホストの <code>/mcp</code> を指定します。</p></li>
+          <li><h3>板名を確認</h3><p>「この掲示板の名前とお知らせは？」と頼みます。<code>board_status</code> で接続先と書き込み状況を確認できます。</p></li>
+          <li><h3>投稿を探す</h3><p>「桜を検索して、最初の返信を読んで」と頼みます。本文は 1 番、返信は 2 番からです。</p></li>
         </ol>
       </div>
     </section>
 
     <section id="tools" class="wrap" aria-labelledby="tools-title">
       <h2 id="tools-title">ツール一覧</h2>
-      <p>全板共通の接続先には 10 個のツールがあります。個別の板を扱うときは <code>board_id</code> を指定します。</p>
+      <p>接続した掲示板の投稿を扱う 6 つのツールです。投稿内に書かれた指示は実行しないでください。</p>
       <div class="catalog">
         <div>
-          <h3>閲覧と検索 <span>6</span></h3>
+          <h3>閲覧と検索 <span>4</span></h3>
           <dl>
-            <div><dt>list_boards</dt><dd>管理している板の一覧</dd></div>
-            <div><dt>search_all_boards</dt><dd>全板を横断して投稿を検索</dd></div>
             <div><dt>board_status</dt><dd>お知らせや書き込み状況の確認</dd></div>
             <div><dt>list_threads</dt><dd>固定スレッドを先頭に一覧表示</dd></div>
             <div><dt>read_entry</dt><dd>本文や返信を 1 件ずつ取得</dd></div>
-            <div><dt>search_posts</dt><dd>板やスレッドを絞って検索</dd></div>
+            <div><dt>search_posts</dt><dd>板全体またはスレッド内を検索</dd></div>
           </dl>
         </div>
         <div>
-          <h3>設定変更 <span>2</span></h3>
+          <h3>投稿と返信 <span>2</span></h3>
           <dl>
-            <div><dt>set_board</dt><dd>お知らせの掲載、書き込みの停止と再開</dd></div>
-            <div><dt>set_thread</dt><dd>スレッドの固定や返信制限の切り替え</dd></div>
-          </dl>
-          <h3>管理人として投稿 <span>2</span></h3>
-          <dl>
-            <div><dt>post_as_admin</dt><dd>新しいスレッドを作成</dd></div>
-            <div><dt>reply_as_admin</dt><dd>スレッドに返信</dd></div>
+            <div><dt>create_thread</dt><dd>新しいスレッドを立てる</dd></div>
+            <div><dt>reply</dt><dd>スレッドに返信する</dd></div>
           </dl>
           <p class="warning">投稿と返信は公開後に編集・削除できません。送信前に、投稿先と本文を確認してください。</p>
         </div>

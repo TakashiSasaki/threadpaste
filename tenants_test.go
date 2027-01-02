@@ -17,9 +17,9 @@ func tenantsFixture(t *testing.T) (string, string, directory) {
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	d := directory{AdminHost: "admin.example", Boards: []tenant{
-		{ID: "a", Name: "第一掲示板", Mark: "甲", WebHost: "one.example", Admin: true},
-		{ID: "b", Name: "第二掲示板", Mark: "乙", WebHost: "two.example", Admin: true},
+	d := directory{Boards: []tenant{
+		{ID: "a", Name: "第一掲示板", Mark: "甲", WebHost: "one.example"},
+		{ID: "b", Name: "第二掲示板", Mark: "乙", WebHost: "two.example"},
 	}}
 	return filepath.Join(dir, "boards.json"), filepath.Join(dir, "state"), d
 }
@@ -33,16 +33,30 @@ func writeFixture(t *testing.T, path string, d directory) {
 	if err = os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, b := range d.Boards {
-		if err = os.WriteFile(filepath.Join(filepath.Dir(path), b.ID+".token"), []byte(strings.Repeat(b.ID, 64)), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
 }
 
-func tenantsHandler(t *testing.T, config, root string, admin bool) http.Handler {
+func localHandler(t *testing.T, root, scope string, boards ...tenant) http.Handler {
 	t.Helper()
-	h, closeAll, err := openTenants(config, root, admin)
+	config := filepath.Join(t.TempDir(), "local.json")
+	if err := os.Chmod(filepath.Dir(config), 0700); err != nil {
+		t.Fatal(err)
+	}
+	d := directory{AdminLocal: scope}
+	for _, b := range boards {
+		d.Boards = append(d.Boards, tenant{ID: b.ID, Name: b.Name})
+	}
+	writeFixture(t, config, d)
+	s, closeAll, err := openAdmin(config, root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(closeAll)
+	return adminHTTP(s)
+}
+
+func tenantsHandler(t *testing.T, config, root string) http.Handler {
+	t.Helper()
+	h, closeAll, err := openTenants(config, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,11 +67,14 @@ func tenantsHandler(t *testing.T, config, root string, admin bool) http.Handler 
 func TestTenantBoundaries(t *testing.T) {
 	config, root, d := tenantsFixture(t)
 	writeFixture(t, config, d)
-	op := tenantsHandler(t, config, root, true)
-	web := tenantsHandler(t, config, root, false)
+	web := tenantsHandler(t, config, root)
+	op := map[string]http.Handler{}
+	for _, b := range d.Boards {
+		op[b.ID] = localHandler(t, root, "board", b)
+	}
 	call := func(id, tool string, args arguments, bad bool) arguments {
 		t.Helper()
-		return invoke(t, op, id, strings.Repeat(id, 64), tool, args, bad)
+		return invoke(t, op[id], localHost, tool, args, bad)
 	}
 	for _, b := range d.Boards {
 		id := b.ID
@@ -103,7 +120,6 @@ func TestTenantBoundaries(t *testing.T) {
 		if r := call(id, "search_posts", arguments{"query": b.Name, "scope": "comments", "thread_id": 1}, false); r["total"] != float64(1) {
 			t.Fatal(r)
 		}
-		rpc(t, op, b.endpoint(), strings.Repeat(other.ID, 64), "tools/call", arguments{"name": "set_board", "arguments": arguments{"paused": i != 0}}, 401, nil)
 		req := httptest.NewRequest("GET", "https://"+strings.ToUpper(b.WebHost)+"/p/1?board="+other.ID, nil)
 		req.Header.Set("X-Forwarded-Host", other.WebHost)
 		res := httptest.NewRecorder()
@@ -113,10 +129,10 @@ func TestTenantBoundaries(t *testing.T) {
 		if strings.Contains(body, other.Name) || strings.Contains(body, "本日休業") != (i == 0) || strings.Contains(body, `id="write"`) != (i != 0) {
 			t.Fatal("wrong board or state")
 		}
-		do(t, web, "GET", "https://"+b.WebHost+b.endpoint(), nil, 404)
+		do(t, web, "GET", "https://"+b.WebHost+"/bbs/"+id+"/mcp", nil, 404)
 	}
-	for _, path := range []string{"/bbs/a/mcp?board=b", "/bbs/a/mcp/", "/bbs/c/mcp", "/bbs/%61/mcp", "/bbs/../a/mcp", "/mcp"} {
-		rpc(t, op, path, strings.Repeat("a", 64), "tools/list", arguments{}, 404, nil)
+	for _, path := range []string{"/bbs/a/mcp?board=b", "/bbs/a/mcp/", "/bbs/c/mcp", "/bbs/%61/mcp", "/bbs/../a/mcp", "/mcp/"} {
+		rpc(t, op["a"], path, localHost, "tools/list", arguments{}, 404, nil)
 	}
 	for _, host := range []string{"admin.example", "unknown.example", "one.example.evil.example", "one.example:9999"} {
 		res := httptest.NewRecorder()
@@ -172,36 +188,26 @@ func TestTenantConfiguration(t *testing.T) {
 			t.Fatal("accepted bad config", bad)
 		}
 	}
-	reject := func(admin bool) {
+	reject := func() {
 		t.Helper()
-		if _, closeAll, err := openTenants(config, root, admin); err == nil {
+		if _, closeAll, err := openTenants(config, root); err == nil {
 			closeAll()
 			t.Fatal("unsafe configuration accepted")
 		}
 	}
+	d.Boards[0].MCPHosts = []string{"two.example"}
 	writeFixture(t, config, d)
-	if err := os.WriteFile(filepath.Join(filepath.Dir(config), "b.token"), []byte(strings.Repeat("a", 64)), 0600); err != nil {
-		t.Fatal(err)
-	}
-	reject(true)
+	reject()
+	d.Boards[0].MCPHosts = []string{"mcp.example"}
 	d.Boards[0].WebHost = ""
-	d.Boards[1].Admin = false
 	writeFixture(t, config, d)
-	web := tenantsHandler(t, config, root, false)
-	res := httptest.NewRecorder()
-	web.ServeHTTP(res, httptest.NewRequest("GET", "https://one.example/", nil))
-	if res.Code != 404 {
-		t.Fatal("an admin-only board became visible")
-	}
-	op := tenantsHandler(t, config, root, true)
-	rpc(t, op, "/bbs/b/mcp", strings.Repeat("b", 64), "tools/list", arguments{}, 404, nil)
-	d.Boards = d.Boards[:1]
+	reject()
+	d.Boards[0].WebHost = "one.example"
 	writeFixture(t, config, d)
-	reject(false)
 	if err := os.Chmod(config, 0644); err != nil {
 		t.Fatal(err)
 	}
-	reject(true)
+	reject()
 }
 
 func TestBoardIdentitySurvivesRenaming(t *testing.T) {
@@ -234,8 +240,8 @@ func TestTenantHostAliases(t *testing.T) {
 	d.Boards[0].WebHosts = []string{"one.example", alias}
 	d.Boards[1].WebHosts = []string{"extra.example"}
 	writeFixture(t, config, d)
-	web := tenantsHandler(t, config, root, false)
-	admin := tenantsHandler(t, config, root, true)
+	web := tenantsHandler(t, config, root)
+	admin := localHandler(t, root, "board", d.Boards[0])
 	const primary = "https://one.example"
 	alternate := "http://" + alias
 	post := url.Values{"key": {formKey(t, web, primary+"/new")}, "format": {"text"}, "body": {"共通の本文"}}
@@ -249,13 +255,13 @@ func TestTenantHostAliases(t *testing.T) {
 	if loc := do(t, web, "POST", alternate+"/p/1/comments", reply, 303).Header().Get("Location"); loc != "/p/1#r2" {
 		t.Fatal(loc)
 	}
-	invoke(t, admin, "a", strings.Repeat("a", 64), "set_thread", arguments{"thread_id": 1, "locked": true}, false)
+	invoke(t, admin, localHost, "set_thread", arguments{"thread_id": 1, "locked": true}, false)
 	for _, base := range []string{primary, alternate} {
 		thread := do(t, web, "GET", base+"/p/1", nil, 200).Body.String()
 		mustContain(t, thread, "共通の本文", "共通のレス", "書き込み停止", `href="/p/1#r2"`)
 		search := do(t, web, "POST", base+"/search", url.Values{"q": {"共通のレス"}}, 200).Body.String()
 		mustContain(t, search, `href="/p/1#r2"`)
-		for _, host := range []string{"one.example", alias, "two.example", d.AdminHost} {
+		for _, host := range []string{"one.example", alias, "two.example", "admin.example"} {
 			if strings.Contains(thread+search, host) {
 				t.Fatal("rendered a deployment hostname")
 			}

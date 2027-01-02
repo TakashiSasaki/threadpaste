@@ -8,5 +8,7 @@ reverse_proxy unix/{args[0]} {
 	header_up -Cookie
 	header_up -Forwarded
 	header_up -X-Forwarded-For
-	header_up -X-Real-IP
+	# Only this proxy supplies the transient rate-limit key.
+	header_up X-Real-IP {remote_host}
+	header_up -X-Threadpaste-Peer
 }

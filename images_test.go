@@ -194,7 +194,8 @@ func TestIsolatedImageView(t *testing.T) {
 			t.Fatal("missing or repeated nonce")
 		}
 		mustContain(t, thread.Body.String(), `nonce="`+nonce+`" src="/thread.js"`)
-		if strings.Count(thread.Body.String(), nonce) != 1 {
+		mustContain(t, thread.Body.String(), `nonce="`+nonce+`" src="/webmcp.js"`)
+		if strings.Count(thread.Body.String(), nonce) != 2 {
 			t.Fatal("shared script nonce and submission key")
 		}
 		last = nonce

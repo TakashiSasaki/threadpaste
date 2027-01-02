@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -39,6 +40,11 @@ func version() string {
 	return revision
 }
 
+func loopbackAddress(address string) bool {
+	endpoint, err := netip.ParseAddrPort(address)
+	return err == nil && endpoint.Addr().Zone() == "" && endpoint.Addr().IsLoopback()
+}
+
 func listen(address, socket string) (net.Listener, error) {
 	if socket != "" {
 		// Never unlink a pre-existing socket or path on startup.
@@ -52,8 +58,7 @@ func listen(address, socket string) (net.Listener, error) {
 		}
 		return l, nil
 	}
-	ip, _, err := net.SplitHostPort(address)
-	if err != nil || !net.ParseIP(ip).IsLoopback() {
+	if !loopbackAddress(address) {
 		return nil, errors.New("use a loopback IP:port or -socket")
 	}
 	return net.Listen("tcp", address)
@@ -75,16 +80,19 @@ func run() error {
 	dbPath := flag.String("db", defaultDB(), "SQLite path")
 	address := flag.String("listen", "127.0.0.1:18787", "loopback address")
 	socket := flag.String("socket", "", "Unix socket path instead of TCP")
-	adminSocket := flag.String("mcp-socket", "", "private Unix socket for the admin MCP server only")
+	adminAddr := flag.String("admin-listen", "", "local admin MCP only, on an explicit loopback IP:port")
 	stdio := flag.Bool("mcp-stdio", false, "serve admin MCP over stdin/stdout using a dedicated -boards configuration")
 	config := flag.String("boards", "", "private JSON configuration for one or more boards")
 	showVersion := flag.Bool("version", false, "print build revision")
 	flag.Parse()
 	explicit := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
-	if explicit["mcp-stdio"] && (!*stdio || *config == "" || explicit["listen"] || explicit["socket"] ||
-		explicit["mcp-socket"] || explicit["db"] || explicit["version"]) {
-		return errors.New("use -mcp-stdio with only -boards and an explicit stdio configuration")
+	admin := explicit["admin-listen"]
+	if admin || explicit["mcp-stdio"] {
+		invalidTransport := (admin && *adminAddr == "") || (explicit["mcp-stdio"] && (!*stdio || admin))
+		if invalidTransport || *config == "" || explicit["listen"] || explicit["socket"] || explicit["db"] || explicit["version"] {
+			return errors.New("use -boards with exactly one of -mcp-stdio or -admin-listen IP:port and no web flags")
+		}
 	}
 	if *showVersion {
 		fmt.Println("threadpaste", version())
@@ -96,7 +104,6 @@ func run() error {
 	if *dbPath == "" {
 		return errors.New("set -db or provide HOME or XDG_STATE_HOME")
 	}
-	operator := explicit["mcp-socket"]
 	if explicit["boards"] && (*config == "" || explicit["db"]) {
 		return errors.New("use -boards with a configuration file and without -db")
 	}
@@ -107,16 +114,21 @@ func run() error {
 		return runStdio(ctx, *config, root)
 	}
 	role := "web"
-	if operator {
-		if explicit["listen"] || explicit["socket"] || *config == "" || !privateDirectory(filepath.Dir(*adminSocket)) {
-			return errors.New("admin mode requires -boards and -mcp-socket in a private 0700 directory, without web listener flags")
-		}
-		*socket = *adminSocket
-		role = "admin MCP"
-	}
 	var handler http.Handler
-	if *config != "" {
-		h, closeAll, err := openTenants(*config, root, operator)
+	if admin {
+		if !loopbackAddress(*adminAddr) {
+			return errors.New("-admin-listen requires a numeric loopback IP:port")
+		}
+		server, closeAll, err := openAdmin(*config, root, false)
+		if err != nil {
+			return err
+		}
+		defer closeAll()
+		*address = *adminAddr
+		role = "local admin MCP"
+		handler = adminHTTP(server)
+	} else if *config != "" {
+		h, closeAll, err := openTenants(*config, root)
 		if err != nil {
 			return err
 		}
@@ -138,11 +150,6 @@ func run() error {
 		return err
 	}
 	defer l.Close()
-	if operator {
-		if err := os.Chmod(*socket, 0600); err != nil {
-			return err
-		}
-	}
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 8 * time.Second,

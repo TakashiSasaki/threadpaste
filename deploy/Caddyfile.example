@@ -1,13 +1,17 @@
-# For a Caddy process running as the same OS user as Threadpaste admin.
-# Use your own hosts, UID, socket paths and private remote_ip list.
+# Only the Web socket is exposed. Never proxy the local admin port.
 alpha.example, mirror.example {
 	import /opt/threadpaste/deploy/web.caddy /run/threadpaste-web-bbs/web.sock
 }
 
-admin.example {
-	import /opt/threadpaste/deploy/admin-all.caddy /etc/threadpaste/allowed.caddy /run/user/1000/threadpaste-admin/mcp.sock
-	# Optional public guide for OAuth. Publish only the four landing assets first.
+# Optional separate public guide and MCP alias for exactly one board.
+mcp.example {
+	import /opt/threadpaste/deploy/mcp.caddy /run/threadpaste-web-bbs/web.sock
 	# import /opt/threadpaste/deploy/landing.caddy /opt/threadpaste/landing
+	@entry {
+		method GET HEAD
+		path /p/*
+	}
+	redir @entry https://alpha.example{uri} 302
 	handle {
 		respond 404
 	}

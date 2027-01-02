@@ -20,6 +20,8 @@ const (
 
 func (b *board) handler() http.Handler {
 	mux := http.NewServeMux()
+	b.publicMCP(mux)
+	guideRoutes(mux)
 	mux.HandleFunc("GET /{$}", b.index)
 	mux.HandleFunc("GET /search", b.search)
 	mux.HandleFunc("POST /search", b.search)
@@ -44,7 +46,7 @@ func (b *board) handler() http.Handler {
 	protect.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "投稿画面から送信してください。")
 	}))
-	checked := protect.Handler(mux)
+	checked := newTraffic().wrap(protect.Handler(mux))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
@@ -160,6 +162,12 @@ func (b *board) compose(w http.ResponseWriter, r *http.Request) {
 	p := post{Title: strings.TrimSpace(f.Get("title")), Body: cleanLines(f.Get("body")), Format: f.Get("format"), Image: strings.TrimSpace(f.Get("image_url"))}
 	v.Error = preparePost(&p)
 	if v.Error == "" {
+		if !admit(r.Context(), writeRequest) {
+			w.Header().Set("Retry-After", "5")
+			v.Post, v.Error = p, writeLimitMessage
+			b.page(w, r, http.StatusTooManyRequests, v)
+			return
+		}
 		id, err := b.create(r.Context(), f.Get("key"), p)
 		if err == nil {
 			http.Redirect(w, r, threadURL(id, 1), http.StatusSeeOther)
@@ -212,14 +220,14 @@ func (b *board) showThread(w http.ResponseWriter, r *http.Request, draft comment
 		Error: message, Draft: draft, Key: rand.Text(), Pictures: &pictureChoice{PostID: p.ID, Page: page}}
 	if r.Method == http.MethodPost && message == "" {
 		v.Pictures.Selected = r.PostForm.Get("image")
-	} else {
-		v.Nonce = rand.Text()
 	}
 	status := http.StatusOK
 	if message != "" {
 		status = 422
 		if message == closedMessage {
 			status = 409
+		} else if message == writeLimitMessage {
+			status = http.StatusTooManyRequests
 		}
 	} else if q.Has("to") {
 		n, err := strconv.Atoi(q.Get("to"))
@@ -251,6 +259,11 @@ func (b *board) write(w http.ResponseWriter, r *http.Request) {
 	c := comment{Name: strings.TrimSpace(f.Get("name")), Body: cleanLines(f.Get("body")), Sage: f.Get("sage") == "1", Image: strings.TrimSpace(f.Get("image_url"))}
 	message := validateComment(c)
 	if message == "" {
+		if !admit(r.Context(), writeRequest) {
+			w.Header().Set("Retry-After", "5")
+			b.showThread(w, r, c, writeLimitMessage)
+			return
+		}
 		id := requestID(r)
 		n, err := b.reply(r.Context(), id, f.Get("key"), c)
 		if err == nil {
@@ -320,7 +333,7 @@ func (b *board) page(w http.ResponseWriter, r *http.Request, status int, v view)
 	}
 	v.Brand = b.tenant
 	v.PWA = b.tenant.installable(r.Host)
-	if v.PWA && v.Screen == "index" {
+	if v.Pictures == nil || v.Pictures.Selected == "" {
 		v.Nonce = rand.Text()
 	}
 	v.Settings = cfg

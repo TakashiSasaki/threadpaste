@@ -18,7 +18,7 @@ import (
 	"github.com/yuin/goldmark/util"
 )
 
-//go:embed web/*
+//go:embed web/* landing/index.html landing/favicon.svg landing/style.css landing/site.js
 var assets embed.FS
 
 // Keep Markdown links inert. The default renderer suppresses raw HTML.
@@ -174,7 +174,7 @@ func render(w http.ResponseWriter, status int, v view) {
 		}
 	}
 	if v.Nonce != "" {
-		policy += "; script-src 'nonce-" + v.Nonce + "'"
+		policy += "; connect-src 'self'; script-src 'nonce-" + v.Nonce + "'"
 		if pic != nil && pic.HasImages {
 			policy += "; frame-src 'self'"
 		}

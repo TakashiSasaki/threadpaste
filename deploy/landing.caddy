@@ -1,4 +1,4 @@
-# Import inside the management HTTPS site. Pass only the public landing directory.
+# Import inside the optional public MCP guide site. Pass only the public landing directory.
 @threadpaste_landing {
 	path / /style.css /site.js /favicon.svg
 	method GET HEAD
@@ -8,7 +8,6 @@ handle @threadpaste_landing {
 	encode gzip
 	header {
 		Cache-Control "no-cache, no-transform"
-		X-Caddy-Directory-MCP "restricted"
 		X-Robots-Tag "index, follow"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "no-referrer"
