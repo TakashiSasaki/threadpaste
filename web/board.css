@@ -172,10 +172,12 @@ footer{border-top:1px solid var(--line);padding:22px 0 30px;font-size:13px;color
   .notice{text-wrap:balance}
   .submit .action{width:100%}
 }
-@media(max-width:375px){
+@media(max-width:440px){
   .brand{font-size:18px}
   .bar nav{gap:9px}
   .bar .action,.home{font-size:13px}
+}
+@media(max-width:375px){
   .row time{flex-basis:100%}
 }
 .nav-search{display:grid;place-items:center;min-height:36px;min-width:26px}
@@ -255,7 +257,7 @@ mark{color:inherit;background:#ffe7a1;border-radius:2px}
 .lock{color:#424943;background:#e8ebe6}
 .action:disabled{background:#596961;cursor:not-allowed}
 
-@media(max-width:780px){
+@media(max-width:900px){
   .bar{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:center;row-gap:5px;padding-block:10px}
   .brand{justify-self:start}
   .bar nav{grid-column:2;grid-row:1}
@@ -276,7 +278,7 @@ mark{color:inherit;background:#ffe7a1;border-radius:2px}
 #install-help::backdrop{background:#102c2780}
 #install-help p{font-size:15px;margin:16px 0}
 #install-help form{text-align:right}
-@media(max-width:780px){
+@media(max-width:900px){
   .app-option{grid-column:2;grid-row:2;justify-self:end;font-size:12px}
   .bar:has(.app-option:not([hidden])) .tagline{grid-column:1;grid-row:2}
   #install{padding:5px 0}

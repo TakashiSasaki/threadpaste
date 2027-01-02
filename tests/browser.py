@@ -29,6 +29,21 @@ def board(binary):
                         proc.kill()
 
 
+def check_thread_header(page):
+    # The search shortcut shares the first row with the board name on threads.
+    original = page.viewport_size
+    for width in (320, 375, 381, 390, 411, 440, 441, 640, 781, 901):
+        page.set_viewport_size({"width": width, "height": original["height"]})
+        expect(page.locator(".nav-search")).to_be_visible()
+        assert page.locator(".wordmark").evaluate("""node => {
+            const name = document.createRange()
+            name.selectNodeContents(node.firstChild)
+            const nav = document.querySelector(".bar nav").getBoundingClientRect()
+            return name.getClientRects().length === 1 && node.getBoundingClientRect().right <= nav.left
+        }"""), width
+    page.set_viewport_size(original)
+
+
 def check(browser, base, js):
     image = "https://pictures.example.org/f.png?v=1&n=2"
     extra = "https://example.org/another.jpg"
@@ -62,6 +77,7 @@ def check(browser, base, js):
     page.locator("button.action").click()
     expect(page.locator("#r1 .picture")).to_have_count(2)
     thread = page.url
+    check_thread_header(page)
 
     page.goto(base + "/")
     page.get_by_label("検索語").fill(title)
